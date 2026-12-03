@@ -39,7 +39,7 @@ def stepsOf_positive_two() -> +List<Spec.Bsr>:
 def stepsOf_group_epsilon() -> +List<Spec.Bsr>:
   [Spec.Bsr{Spec.Slot{0n, [1n]}, 0n, 0n, 0n}, Spec.Bsr{Spec.Slot{0n, [0n, 1n, 1n]}, 0n, 0n, 0n}, Spec.Bsr{Spec.Slot{0n, [2n]}, 0n, 0n, 1n}]
 
-# S = a [ b ]. Core: 0 S = a H, 1 E = ε, 2 H = ε, 3 H = G!, 4 G = b; E = 1, G = 2, H = 3.
+# S = a [ b ]. Core: 0 S = a H, 1 E = ε, 2 H = ε, 3 H = G¹, 4 G = b; E = 1, G = 2, H = 3.
 def optional() -> +List<Spec.Production>:
   [Spec.Production{0n, [t(1n), Spec.Brack{Spec.Optional{}, [[t(2n)]]}]}]
 
@@ -55,7 +55,7 @@ law optional_skip:
 def optional_skip():
   {==}
 
-# S = { ( c ) }. Core: 0 S = H, 1 E = ε, 2 H = ε, 3 H = H G!, 4 G = c; E = 1, G = 2, H = 3.
+# S = { ( c ) }. Core: 0 S = H, 1 E = ε, 2 H = ε, 3 H = H G¹, 4 G = c; E = 1, G = 2, H = 3.
 def closure() -> +List<Spec.Production>:
   [Spec.Production{0n, [Spec.Brack{Spec.Closure{}, [[Spec.Brack{Spec.Group{}, [[t(3n)]]}]]}]}]
 
@@ -73,7 +73,7 @@ law closure_none:
 def closure_none():
   {==}
 
-# S = < ( d | ε ) >. Core: 0 S = H, 1 E = ε, 2 H = G⁰, 3 H = K, 4 K = G!, 5 K = K G!,
+# S = < ( d | ε ) >. Core: 0 S = H, 1 E = ε, 2 H = G⁰, 3 H = K, 4 K = G¹, 5 K = K G¹,
 # 6 G = d, 7 G = E; E = 1, G = 2, H = 3, K = 4.
 def positive() -> +List<Spec.Production>:
   [Spec.Production{0n, [Spec.Brack{Spec.Positive{}, [[Spec.Brack{Spec.Group{}, [[t(4n)], [Spec.Eps{}]]}]]}]}]
@@ -112,7 +112,7 @@ law group_epsilon:
 def group_epsilon():
   {==}
 
-# Towards LL(1), S = { ( c ) } is right-recursive: 0 S = H, 1 E = ε, 2 H = ε, 3 H = G! H,
+# Towards LL(1), S = { ( c ) } is right-recursive: 0 S = H, 1 E = ε, 2 H = ε, 3 H = G¹ H,
 # 4 G = c. Its tree for c c chooses "another round" where each round starts.
 law closure_towards_ll1:
   {Core.reads([Core.Node{0n, [Core.Node{3n, [Core.Node{4n, [Core.Leaf{3n}]}, Core.Node{3n, [Core.Node{4n, [Core.Leaf{3n}]}, Core.Node{2n, []}]}]}]}],

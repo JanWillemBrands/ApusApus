@@ -217,7 +217,7 @@ struct DerivationDiagramView: View {
                     let d = node.derivation
 
                     InspectorSection("Node") {
-                        InspectorRow("symbol", String(d.grammarNode.name))
+                        InspectorRow("symbol", d.grammarNode.displayName)
                         InspectorRow("kind", "\(d.kind)")
                         InspectorRow("grammar node", "#\(d.grammarNode.number)")
                         if !d.isTerminal {
@@ -284,7 +284,7 @@ private struct NodeBadge: View {
         let d = node.derivation
 
         HStack(spacing: 3) {
-            Text(String(d.grammarNode.name))
+            Text(d.grammarNode.displayName)
                 .font(.system(size: 13 * zoom, weight: d.isTerminal ? .regular : .semibold).monospaced())
             if node.isCollapsed {
                 Text("\(d.subtreeCount)")
@@ -324,7 +324,7 @@ private struct NodeBadge: View {
 
     private var tooltip: String {
         let d = node.derivation
-        var text = "\(d.grammarNode.name)  [\(d.from), \(d.to))"
+        var text = "\(d.grammarNode.displayName)  [\(d.from), \(d.to))"
         if !d.image.isEmpty { text += "  \"\(d.image)\"" }
         if d.isAmbiguous { text += "  — ambiguous" }
         if node.hasChildren { text += node.isCollapsed ? "  (collapsed)" : "" }
@@ -334,6 +334,14 @@ private struct NodeBadge: View {
 
 #Preview("Derivation — ambiguous") {
     let result = ParseResult.previewAmbiguous
+    DerivationDiagramView(derivations: result.derivations,
+                          input: result.input,
+                          yields: result.yields)
+        .frame(width: 1000, height: 600)
+}
+
+#Preview("Derivation — EBNF") {
+    let result = ParseResult.preview(grammar: "S = { A | b } [ c ] . A = a | a d .", input: "abac")
     DerivationDiagramView(derivations: result.derivations,
                           input: result.input,
                           yields: result.yields)

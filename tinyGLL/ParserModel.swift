@@ -42,6 +42,10 @@ final class ParserModel {
     /// Where the last successful Generate wrote its parser.
     private(set) var generatedParser: URL?
 
+    /// The grammar uses EBNF brackets: the CNP generator (Generate.swift) reads the grammar as
+    /// written and knows no brackets; the LazyCNP generator works on the factored copy.
+    private(set) var grammarHasBrackets = false
+
     private(set) var benchmark: BenchmarkReport?
     private(set) var isBenchmarking = false
 
@@ -71,13 +75,14 @@ final class ParserModel {
         parseID += 1
         generatedParser = nil
 
-        let parser = Parser(syntax: grammarText, input: inputText)
+        let parser = LazyCNP(syntax: grammarText, input: inputText)
 
         do {
             try parser.parseGrammar()
             // Captured before the input parse, so the grammar diagram still draws when the
             // input is rejected or the grammar is being edited toward something parseable.
             result = ParseResult(grammarOf: parser)
+            grammarHasBrackets = !parser.bracketDefinitions.isEmpty
             try parser.parseInput()
         } catch {
             status = .failed("\(error)")
@@ -114,10 +119,20 @@ final class ParserModel {
     /// successful parse: the templates assume a grammar the interpreter has already agreed
     /// with.
     func generateParser() {
-        let parser = Parser(syntax: grammarText, input: inputText)
+        let parser = LazyCNP(syntax: grammarText, input: inputText)
         do {
             try parser.parseGrammar()
             generatedParser = try generate(from: parser)
+        } catch {
+            toolError = "\(error)"
+        }
+    }
+
+    func generateLazyParser() {
+        let parser = LazyCNP(syntax: grammarText, input: inputText)
+        do {
+            try parser.parseGrammar()
+            generatedParser = try generateLazy(from: parser)
         } catch {
             toolError = "\(error)"
         }

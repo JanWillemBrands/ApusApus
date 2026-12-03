@@ -23,6 +23,9 @@ struct ParseResult {
     /// The grammar read by the last successful parseGrammar().
     var definitions: [Character: GrammarNode] = [:]
 
+    /// The factored copy the engines ran on (Factor.swift), made by parseInput().
+    var factored: [GrammarNode] = []
+
     /// The call return forest. A value copy, because the engine's clusters are classes it
     /// mutates in place.
     var crf = CRFSnapshot()
@@ -49,7 +52,8 @@ struct ParseResult {
         input = parser.input
         yields = parser.yields
         definitions = parser.nonTerminalDefinitions
-        crf = CRFSnapshot(crf: parser.crf, root: parser.nonTerminalDefinitions["S"])
+        factored = parser.factoredDefinitions
+        crf = CRFSnapshot(crf: parser.crf, root: parser.parseRoot)
         trace = Self.trace(of: parser)
     }
 
@@ -88,7 +92,7 @@ extension ParseResult {
     /// A finished parse for previews, so each pane can be previewed on its own without the
     /// explorer and its model around it.
     static func preview(grammar: String = "S = a S | ε .", input: String = "aa") -> ParseResult {
-        let parser = Parser(syntax: grammar, input: input)
+        let parser = LazyCNP(syntax: grammar, input: input)
         var result = ParseResult()
 
         do {

@@ -77,56 +77,57 @@ def within(ws, grammar, start, input, set, x, okAll, c):
         later => within(rest, grammar, start, input, set, x, Lemma.and_true_right_side(here, more, okAll), later))
 
 # The parts of an answer of chosenSteps: the oracle's live set, and the witness checks.
-def Parts(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>) -> Type:
-  {Extent.liveFrom(Oracle.oracleSteps(fuel, grammar, gmarks, rmarks, start, input), fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>} &
+def Parts(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>) -> Type:
+  {Extent.liveFrom(Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input), fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>} &
   {Extent.allTreesIn(Witness.witnesses(fuel, grammar, start, input, set), grammar, start, input, set) == True{} : Bool} &
   {Exact.allCovered(set, Witness.witnesses(fuel, grammar, start, input, set)) == True{} : Bool}
 
-def parts_pick(b: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +s0: +List<Core.Bsr>, +set: +List<Core.Bsr>,
-  +em: {Extent.liveFrom(Oracle.oracleSteps(fuel, grammar, gmarks, rmarks, start, input), fuel, grammar, start, input) == Some{s0} : Maybe<&2, +List<Core.Bsr>>},
+def parts_pick(b: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +s0: +List<Core.Bsr>, +set: +List<Core.Bsr>,
+  +em: {Extent.liveFrom(Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input), fuel, grammar, start, input) == Some{s0} : Maybe<&2, +List<Core.Bsr>>},
   +eb: {Bool.and(Extent.allTreesIn(Witness.witnesses(fuel, grammar, start, input, s0), grammar, start, input, s0), Exact.allCovered(s0, Witness.witnesses(fuel, grammar, start, input, s0))) == b : Bool},
-  +e: {Exact.exactPick(b, s0) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Parts(fuel, grammar, gmarks, rmarks, start, input, set):
+  +e: {Exact.exactPick(b, s0) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Parts(fuel, grammar, source, gmarks, rmarks, start, input, set):
   match b:
     case True{}:
       +es = PO.exact_eq(True{}, s0, set, e)
       +ws = Witness.witnesses(fuel, grammar, start, input, s0)
       +ok = Lemma.and_true_left(Extent.allTreesIn(ws, grammar, start, input, s0), Exact.allCovered(s0, ws), eb)
       +cov = Lemma.and_true_right_side(Extent.allTreesIn(ws, grammar, start, input, s0), Exact.allCovered(s0, ws), eb)
-      %es : Parts(fuel, grammar, gmarks, rmarks, start, input, _)
-      {(em, (ok, cov)) : Parts(fuel, grammar, gmarks, rmarks, start, input, s0)}
+      %es : Parts(fuel, grammar, source, gmarks, rmarks, start, input, _)
+      {(em, (ok, cov)) : Parts(fuel, grammar, source, gmarks, rmarks, start, input, s0)}
     case False{}:
-      Empty.absurd(Parts(fuel, grammar, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
+      Empty.absurd(Parts(fuel, grammar, source, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
 
-def parts_from(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +em: {Extent.liveFrom(Oracle.oracleSteps(fuel, grammar, gmarks, rmarks, start, input), fuel, grammar, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
-  +e: {Extent.coverFrom(m, fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Parts(fuel, grammar, gmarks, rmarks, start, input, set):
+def parts_from(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +em: {Extent.liveFrom(Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input), fuel, grammar, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
+  +e: {Extent.coverFrom(m, fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Parts(fuel, grammar, source, gmarks, rmarks, start, input, set):
   match m:
     case Some{+s0}:
       +ws = Witness.witnesses(fuel, grammar, start, input, s0)
-      parts_pick(Bool.and(Extent.allTreesIn(ws, grammar, start, input, s0), Exact.allCovered(s0, ws)), fuel, grammar, gmarks, rmarks, start, input, s0, set, em, {==}, e)
+      parts_pick(Bool.and(Extent.allTreesIn(ws, grammar, start, input, s0), Exact.allCovered(s0, ws)), fuel, grammar, source, gmarks, rmarks, start, input, s0, set, em, {==}, e)
     case None{}:
-      Empty.absurd(Parts(fuel, grammar, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
+      Empty.absurd(Parts(fuel, grammar, source, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
 
 law parts:
   for fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
-  Parts(fuel, grammar, gmarks, rmarks, start, input, set)
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Parts(fuel, grammar, source, gmarks, rmarks, start, input, set)
 
-def parts(fuel, grammar, gmarks, rmarks, start, input, set, got):
+def parts(fuel, grammar, source, gmarks, rmarks, start, input, set, got):
   +f = fuel
-  parts_from(Extent.liveFrom(Oracle.oracleSteps(f, grammar, gmarks, rmarks, start, input), f, grammar, start, input), f, grammar, gmarks, rmarks, start, input, set, {==}, got)
+  parts_from(Extent.liveFrom(Oracle.oracleWith(f, grammar, source, gmarks, rmarks, start, input), f, grammar, start, input), f, grammar, source, gmarks, rmarks, start, input, set, {==}, got)
 
-def embeds_of(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  p: Parts(fuel, grammar, gmarks, rmarks, start, input, set)) -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
+def embeds_of(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  p: Parts(fuel, grammar, source, gmarks, rmarks, start, input, set)) -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
   match p:
     case (em, rest):
-      PL.live_embeds(fuel, grammar, gmarks, rmarks, start, input, set, em)
+      PL.live_with(fuel, grammar, source, gmarks, rmarks, start, input, set, em)
 
 def back_of(+grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +tree: Core.Tree,
   both: ({Core.allIn(Core.steps([tree], 0n), set) == True{} : Bool} -> Oracle.Chosen(grammar, gmarks, rmarks, start, input, tree)) &
@@ -148,161 +149,166 @@ def fwd_of(+grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +r
 law chosen_in:
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +tree: Core.Tree
   for pt: Core.ParseTree(grammar, start, input, tree)
   for ch: Oracle.Chosen(grammar, gmarks, rmarks, start, input, tree)
   {Core.allIn(Core.steps([tree], 0n), set) == True{} : Bool}
 
-def chosen_in(fuel, grammar, gmarks, rmarks, start, input, set, got, tree, pt, ch):
-  back_of(grammar, gmarks, rmarks, start, input, set, tree, embeds_of(fuel, grammar, gmarks, rmarks, start, input, set, parts(fuel, grammar, gmarks, rmarks, start, input, set, got))(tree, pt), ch)
+def chosen_in(fuel, grammar, source, gmarks, rmarks, start, input, set, got, tree, pt, ch):
+  back_of(grammar, gmarks, rmarks, start, input, set, tree, embeds_of(fuel, grammar, source, gmarks, rmarks, start, input, set, parts(fuel, grammar, source, gmarks, rmarks, start, input, set, got))(tree, pt), ch)
 
 law in_chosen:
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +tree: Core.Tree
   for pt: Core.ParseTree(grammar, start, input, tree)
   for +h: {Core.allIn(Core.steps([tree], 0n), set) == True{} : Bool}
   Oracle.Chosen(grammar, gmarks, rmarks, start, input, tree)
 
-def in_chosen(fuel, grammar, gmarks, rmarks, start, input, set, got, tree, pt, h):
-  fwd_of(grammar, gmarks, rmarks, start, input, set, tree, embeds_of(fuel, grammar, gmarks, rmarks, start, input, set, parts(fuel, grammar, gmarks, rmarks, start, input, set, got))(tree, pt), h)
+def in_chosen(fuel, grammar, source, gmarks, rmarks, start, input, set, got, tree, pt, h):
+  fwd_of(grammar, gmarks, rmarks, start, input, set, tree, embeds_of(fuel, grammar, source, gmarks, rmarks, start, input, set, parts(fuel, grammar, source, gmarks, rmarks, start, input, set, got))(tree, pt), h)
 
-def within_pt(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def within_pt(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +t: Core.Tree, +inS: {Core.allIn(Core.steps([t], 0n), set) == True{} : Bool}, +m: {Core.member(x, Core.steps([t], 0n)) == True{} : Bool},
   pt: Core.ParseTree(grammar, start, input, t)) -> Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x):
   match pt:
     case (rr0, rl0):
       +rr = rr0
       +rl = rl0
-      ch = in_chosen(fuel, grammar, gmarks, rmarks, start, input, set, got, t, {(rr, rl) : Core.ParseTree(grammar, start, input, t)}, inS)
+      ch = in_chosen(fuel, grammar, source, gmarks, rmarks, start, input, set, got, t, {(rr, rl) : Core.ParseTree(grammar, start, input, t)}, inS)
       {(t, ((rr, rl), (ch, m))) : Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x)}
 
-def step_within(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def step_within(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   w: Within(grammar, start, input, set, x)) -> Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x):
   match w:
     case (t0, (pt, (inS0, m0))):
-      within_pt(fuel, grammar, gmarks, rmarks, start, input, set, x, got, t0, inS0, m0, pt)
+      within_pt(fuel, grammar, source, gmarks, rmarks, start, input, set, x, got, t0, inS0, m0, pt)
 
-def step_parts(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def step_parts(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +m: {Core.member(x, set) == True{} : Bool},
-  p: Parts(fuel, grammar, gmarks, rmarks, start, input, set)) -> Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x):
+  p: Parts(fuel, grammar, source, gmarks, rmarks, start, input, set)) -> Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x):
   match p:
     case (em, (ok0, cov0)):
       +ws = Witness.witnesses(fuel, grammar, start, input, set)
       +ok = {ok0 : {Extent.allTreesIn(ws, grammar, start, input, set) == True{} : Bool}}
       +cov = {cov0 : {Exact.allCovered(set, ws) == True{} : Bool}}
-      step_within(fuel, grammar, gmarks, rmarks, start, input, set, x, got, within(ws, grammar, start, input, set, x, ok, X.covered_of(set, ws, x, cov, m)))
+      step_within(fuel, grammar, source, gmarks, rmarks, start, input, set, x, got, within(ws, grammar, start, input, set, x, ok, X.covered_of(set, ws, x, cov, m)))
 
 # Every step of the chosen set lies on a chosen tree.
 law chosen_step:
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +x: Core.Bsr
   for +m: {Core.member(x, set) == True{} : Bool}
   Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x)
 
-def chosen_step(fuel, grammar, gmarks, rmarks, start, input, set, got, x, m):
-  step_parts(fuel, grammar, gmarks, rmarks, start, input, set, x, got, m, parts(fuel, grammar, gmarks, rmarks, start, input, set, got))
+def chosen_step(fuel, grammar, source, gmarks, rmarks, start, input, set, got, x, m):
+  step_parts(fuel, grammar, source, gmarks, rmarks, start, input, set, x, got, m, parts(fuel, grammar, source, gmarks, rmarks, start, input, set, got))
 
 # A step of a chosen tree is in the chosen set.
-def chosen_member(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def chosen_member(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +x: Core.Bsr,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   cs: Extent.ChosenStep(grammar, gmarks, rmarks, start, input, x)) -> {Core.member(x, set) == True{} : Bool}:
   match cs:
     case (t0, (pt, (ch, m0))):
       +t = t0
       +m = {m0 : {Core.member(x, Core.steps([t], 0n)) == True{} : Bool}}
-      G.all_in_member(Core.steps([t], 0n), set, x, chosen_in(fuel, grammar, gmarks, rmarks, start, input, set, got, t, pt, ch), m)
+      G.all_in_member(Core.steps([t], 0n), set, x, chosen_in(fuel, grammar, source, gmarks, rmarks, start, input, set, got, t, pt, ch), m)
 
 # ======== READINGS AND THE SET ========
 
-def all_chosen_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def all_chosen_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   ac: Extent.AllChosen(grammar, gmarks, rmarks, start, input, x <> rest),
   later: Extent.AllChosen(grammar, gmarks, rmarks, start, input, rest) -> {Core.allIn(rest, set) == True{} : Bool}) -> {Core.allIn(x <> rest, set) == True{} : Bool}:
   match ac:
     case (cs, more):
-      Lemma.and_true_intro(Core.member(x, set), Core.allIn(rest, set), chosen_member(fuel, grammar, gmarks, rmarks, start, input, set, x, got, cs), later(more))
+      Lemma.and_true_intro(Core.member(x, set), Core.allIn(rest, set), chosen_member(fuel, grammar, source, gmarks, rmarks, start, input, set, x, got, cs), later(more))
 
 law all_chosen_in:
   for xs: +List<Core.Bsr>
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for ac: Extent.AllChosen(grammar, gmarks, rmarks, start, input, xs)
   {Core.allIn(xs, set) == True{} : Bool}
 
-def all_chosen_in(xs, fuel, grammar, gmarks, rmarks, start, input, set, got, ac):
+def all_chosen_in(xs, fuel, grammar, source, gmarks, rmarks, start, input, set, got, ac):
   match xs:
     case Nil{}:
       {==}
     case Con{+x, +rest}:
-      all_chosen_pair(x, rest, fuel, grammar, gmarks, rmarks, start, input, set, got, ac, r => all_chosen_in(rest, fuel, grammar, gmarks, rmarks, start, input, set, got, r))
+      all_chosen_pair(x, rest, fuel, grammar, source, gmarks, rmarks, start, input, set, got, ac, r => all_chosen_in(rest, fuel, grammar, source, gmarks, rmarks, start, input, set, got, r))
 
 law in_all_chosen:
   for xs: +List<Core.Bsr>
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +h: {Core.allIn(xs, set) == True{} : Bool}
   Extent.AllChosen(grammar, gmarks, rmarks, start, input, xs)
 
-def in_all_chosen(xs, fuel, grammar, gmarks, rmarks, start, input, set, got, h):
+def in_all_chosen(xs, fuel, grammar, source, gmarks, rmarks, start, input, set, got, h):
   match xs:
     case Nil{}:
       Unit{}
     case Con{+x, +rest}:
-      (chosen_step(fuel, grammar, gmarks, rmarks, start, input, set, got, x, Lemma.and_true_left(Core.member(x, set), Core.allIn(rest, set), h)),
-       in_all_chosen(rest, fuel, grammar, gmarks, rmarks, start, input, set, got, Lemma.and_true_right_side(Core.member(x, set), Core.allIn(rest, set), h)))
+      (chosen_step(fuel, grammar, source, gmarks, rmarks, start, input, set, got, x, Lemma.and_true_left(Core.member(x, set), Core.allIn(rest, set), h)),
+       in_all_chosen(rest, fuel, grammar, source, gmarks, rmarks, start, input, set, got, Lemma.and_true_right_side(Core.member(x, set), Core.allIn(rest, set), h)))
 
-def reading_in(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +i: Nat, +ks: +List<Nat>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def reading_in(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +i: Nat, +ks: +List<Nat>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   r: Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, ks)) -> {Extent.readingIn(grammar, set, q, i, ks) == True{} : Bool}:
   match r:
     case (len0, ac):
       +len = len0
       Lemma.and_true_intro(Nat.is_eq(List.length(&2, Nat, ks), List.length(&2, Core.Sym, Core.rhsOf(grammar, q))), Core.allIn(Extent.stepsOf(q, i, ks), set),
         B.eq_is_eq(List.length(&2, Nat, ks), List.length(&2, Core.Sym, Core.rhsOf(grammar, q)), len),
-        all_chosen_in(Extent.stepsOf(q, i, ks), fuel, grammar, gmarks, rmarks, start, input, set, got, ac))
+        all_chosen_in(Extent.stepsOf(q, i, ks), fuel, grammar, source, gmarks, rmarks, start, input, set, got, ac))
 
-def in_reading(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +i: Nat, +ks: +List<Nat>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def in_reading(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +i: Nat, +ks: +List<Nat>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +h: {Extent.readingIn(grammar, set, q, i, ks) == True{} : Bool}) -> Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, ks):
   +le = {Nat.is_eq(List.length(&2, Nat, ks), List.length(&2, Core.Sym, Core.rhsOf(grammar, q))) : Bool}
   +al = {Core.allIn(Extent.stepsOf(q, i, ks), set) : Bool}
   ({Lemma.nat_eq_sound(List.length(&2, Nat, ks), List.length(&2, Core.Sym, Core.rhsOf(grammar, q)), Lemma.and_true_left(le, al, h)) : {List.length(&2, Nat, ks) == List.length(&2, Core.Sym, Core.rhsOf(grammar, q)) : Nat}},
-   in_all_chosen(Extent.stepsOf(q, i, ks), fuel, grammar, gmarks, rmarks, start, input, set, got, Lemma.and_true_right_side(le, al, h)))
+   in_all_chosen(Extent.stepsOf(q, i, ks), fuel, grammar, source, gmarks, rmarks, start, input, set, got, Lemma.and_true_right_side(le, al, h)))
 
 # ======== chains FINDS EVERY READING IN THE SET ========
 
@@ -604,8 +610,8 @@ def pair_found(cs, all, grammar, emarks, set, q, d, i, k, j, h):
 
 # ======== beaten IS RIGHT ========
 
-def out_of(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat, +ks1: +List<Nat>, +ks2: +List<Nat>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def out_of(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat, +ks1: +List<Nat>, +ks2: +List<Nat>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +ok: {Extent.pairOk(grammar, emarks, set, q, d, i, k, j, ks1, ks2) == True{} : Bool}) -> Extent.Out(grammar, gmarks, rmarks, emarks, start, input, Core.Bsr{q, d, i, k, j}):
   +r1 = {Extent.readingIn(grammar, set, q, i, ks1) : Bool}
   +r2 = {Extent.readingIn(grammar, set, q, i, ks2) : Bool}
@@ -615,45 +621,46 @@ def out_of(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.Gu
   +h1 = Lemma.and_true_right_side(r1, Bool.and(r2, Bool.and(en, Bool.and(mm, bt))), ok)
   +h2 = Lemma.and_true_right_side(r2, Bool.and(en, Bool.and(mm, bt)), h1)
   +h3 = Lemma.and_true_right_side(en, Bool.and(mm, bt), h2)
-  read1 = in_reading(fuel, grammar, gmarks, rmarks, start, input, set, q, i, ks1, got, Lemma.and_true_left(r1, Bool.and(r2, Bool.and(en, Bool.and(mm, bt))), ok))
-  read2 = in_reading(fuel, grammar, gmarks, rmarks, start, input, set, q, i, ks2, got, Lemma.and_true_left(r2, Bool.and(en, Bool.and(mm, bt)), h1))
+  read1 = in_reading(fuel, grammar, source, gmarks, rmarks, start, input, set, q, i, ks1, got, Lemma.and_true_left(r1, Bool.and(r2, Bool.and(en, Bool.and(mm, bt))), ok))
+  read2 = in_reading(fuel, grammar, source, gmarks, rmarks, start, input, set, q, i, ks2, got, Lemma.and_true_left(r2, Bool.and(en, Bool.and(mm, bt)), h1))
   +ends = Lemma.nat_eq_sound(Extent.endOf(ks1, i), Extent.endOf(ks2, i), Lemma.and_true_left(en, Bool.and(mm, bt), h2))
   {(ks1, (ks2, (read1, (read2, (ends, (Lemma.and_true_left(mm, bt, h3), Lemma.and_true_right_side(mm, bt, h3))))))) : Extent.Out(grammar, gmarks, rmarks, emarks, start, input, Core.Bsr{q, d, i, k, j})}
 
-def out_found(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def out_found(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   pr: TwoReadings(grammar, emarks, set, q, d, i, k, j)) -> Extent.Out(grammar, gmarks, rmarks, emarks, start, input, Core.Bsr{q, d, i, k, j}):
   match pr:
     case (ks10, (ks20, ok0)):
       +ks1 = ks10
       +ks2 = ks20
       +ok = {ok0 : {Extent.pairOk(grammar, emarks, set, q, d, i, k, j, ks1, ks2) == True{} : Bool}}
-      out_of(fuel, grammar, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, ks1, ks2, got, ok)
+      out_of(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, ks1, ks2, got, ok)
 
 # A step `beaten` finds is out.
 law best_no:
   for x: Core.Bsr
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +emarks: +List<Extent.ExtentMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +h: {Extent.beaten(grammar, emarks, set, x) == True{} : Bool}
   Extent.Out(grammar, gmarks, rmarks, emarks, start, input, x)
 
-def best_no(x, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, h):
+def best_no(x, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, h):
   match x:
     case Core.Bsr{+q, +d, +i, +k, +j}:
       +cs = Extent.chains(set, grammar, q, i)
-      out_found(fuel, grammar, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, pair_found(cs, cs, grammar, emarks, set, q, d, i, k, j, h))
+      out_found(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, pair_found(cs, cs, grammar, emarks, set, q, d, i, k, j, h))
 
-def found_both(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
+def found_both(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
   +a: Nat, +r1: +List<Nat>, +b: Nat, +r2: +List<Nat>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   read1: Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, a <> r1),
   read2: Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, b <> r2),
   +ends: {Extent.endOf(a <> r1, i) == Extent.endOf(b <> r2, i) : Nat},
@@ -662,8 +669,8 @@ def found_both(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guar
   -> {Extent.beaten(grammar, emarks, set, Core.Bsr{q, d, i, k, j}) == True{} : Bool}:
   +ks1 = {a <> r1 : +List<Nat>}
   +ks2 = {b <> r2 : +List<Nat>}
-  +in1 = reading_in(fuel, grammar, gmarks, rmarks, start, input, set, q, i, ks1, got, read1)
-  +in2 = reading_in(fuel, grammar, gmarks, rmarks, start, input, set, q, i, ks2, got, read2)
+  +in1 = reading_in(fuel, grammar, source, gmarks, rmarks, start, input, set, q, i, ks1, got, read1)
+  +in2 = reading_in(fuel, grammar, source, gmarks, rmarks, start, input, set, q, i, ks2, got, read2)
   +le1 = {Nat.is_eq(List.length(&2, Nat, ks1), List.length(&2, Core.Sym, Core.rhsOf(grammar, q))) : Bool}
   +le2 = {Nat.is_eq(List.length(&2, Nat, ks2), List.length(&2, Core.Sym, Core.rhsOf(grammar, q))) : Bool}
   +al1 = {Core.allIn(Extent.stepsOf(q, i, ks1), set) : Bool}
@@ -685,8 +692,8 @@ def found_both(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guar
     w) : {Extent.anyWith(cs, grammar, emarks, set, q, d, i, k, j, Extent.revOnto(Extent.revOnto(ks1, []), [])) == True{} : Bool}}
   pair_has(cs, cs, grammar, emarks, set, q, d, i, k, j, Extent.revOnto(ks1, []), p1, w2)
 
-def lists_cases(ks1: +List<Nat>, ks2: +List<Nat>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def lists_cases(ks1: +List<Nat>, ks2: +List<Nat>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +h: {Extent.beaten(grammar, emarks, set, Core.Bsr{q, d, i, k, j}) == False{} : Bool},
   read1: Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, ks1),
   read2: Extent.Reading(grammar, gmarks, rmarks, start, input, q, i, ks2),
@@ -701,11 +708,11 @@ def lists_cases(ks1: +List<Nat>, ks2: +List<Nat>, +fuel: Nat, +grammar: +List<Co
         case Nil{}:
           Lemma.false_is_not_true(bt)
         case Con{+b, +r2}:
-          +yes = found_both(fuel, grammar, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, a, r1, b, r2, got, read1, read2, ends, mm, bt)
+          +yes = found_both(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, a, r1, b, r2, got, read1, read2, ends, mm, bt)
           Lemma.true_is_not_false(Equal.trans(Bool, True{}, Extent.beaten(grammar, emarks, set, Core.Bsr{q, d, i, k, j}), False{}, Equal.sym(Bool, Extent.beaten(grammar, emarks, set, Core.Bsr{q, d, i, k, j}), True{}, yes), h))
 
-def out_cases(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def out_cases(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +q: Nat, +d: Nat, +i: Nat, +k: Nat, +j: Nat,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +h: {Extent.beaten(grammar, emarks, set, Core.Bsr{q, d, i, k, j}) == False{} : Bool},
   o: Extent.Out(grammar, gmarks, rmarks, emarks, start, input, Core.Bsr{q, d, i, k, j})) -> Empty:
   match o:
@@ -715,28 +722,29 @@ def out_cases(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard
       +ends = {ends0 : {Extent.endOf(ks1, i) == Extent.endOf(ks2, i) : Nat}}
       +mm = {mm0 : {Core.member(Core.Bsr{q, d, i, k, j}, Extent.stepsOf(q, i, ks1)) == True{} : Bool}}
       +bt = {bt0 : {Extent.beatsAt(ks1, ks2, emarks, grammar, q, d, 0n, i, i) == True{} : Bool}}
-      lists_cases(ks1, ks2, fuel, grammar, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, h, read1, read2, ends, mm, bt)
+      lists_cases(ks1, ks2, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, h, read1, read2, ends, mm, bt)
 
 # A step `beaten` does not find is not out.
 law best_yes:
   for x: Core.Bsr
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +emarks: +List<Extent.ExtentMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +h: {Extent.beaten(grammar, emarks, set, x) == False{} : Bool}
   for o: Extent.Out(grammar, gmarks, rmarks, emarks, start, input, x)
   Empty
 
-def best_yes(x, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, h, o):
+def best_yes(x, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, h, o):
   match x:
     case Core.Bsr{+q, +d, +i, +k, +j}:
-      out_cases(fuel, grammar, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, h, o)
+      out_cases(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, q, d, i, k, j, got, h, o)
 
 # ======== THE FILTER ========
 
@@ -839,63 +847,64 @@ def best_kept(xs, grammar, emarks, set, x, m, nb):
       keep_cases(Bool.not(Extent.beaten(grammar, emarks, set, y)), grammar, emarks, set, x, y, rest, {==}, nb,
         Lemma.or_true_cases(Core.bsrEq(x, y), Core.member(x, rest), m), m2 => best_kept(rest, grammar, emarks, set, x, m2, nb))
 
-def decide(b: Bool, +x: Core.Bsr, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def decide(b: Bool, +x: Core.Bsr, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +eb: {Extent.beaten(grammar, emarks, set, x) == b : Bool},
   nx: Extent.Out(grammar, gmarks, rmarks, emarks, start, input, x) -> Empty) -> {Extent.beaten(grammar, emarks, set, x) == False{} : Bool}:
   match b:
     case True{}:
-      Empty.absurd({Extent.beaten(grammar, emarks, set, x) == False{} : Bool}, nx(best_no(x, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, eb)))
+      Empty.absurd({Extent.beaten(grammar, emarks, set, x) == False{} : Bool}, nx(best_no(x, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, eb)))
     case False{}:
       eb
 
 # ======== THE WALKS OVER A TREE'S STEPS ========
 
-def fwd_more(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def fwd_more(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +ms: {Core.member(x, set) == True{} : Bool}, +nb: {Extent.beaten(grammar, emarks, set, x) == False{} : Bool},
   more: {Core.allIn(rest, set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, rest))
   -> {Core.allIn(x <> rest, set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, x <> rest):
   match more:
     case (ar0, br):
       +ar = {ar0 : {Core.allIn(rest, set) == True{} : Bool}}
-      (Lemma.and_true_intro(Core.member(x, set), Core.allIn(rest, set), ms, ar), (o => best_yes(x, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, nb, o), br))
+      (Lemma.and_true_intro(Core.member(x, set), Core.allIn(rest, set), ms, ar), (o => best_yes(x, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, nb, o), br))
 
-def fwd_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def fwd_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   kf: KeptFacts(grammar, emarks, set, x, set),
   more: {Core.allIn(rest, set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, rest))
   -> {Core.allIn(x <> rest, set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, x <> rest):
   match kf:
     case (ms0, nb0):
-      fwd_more(x, rest, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, ms0, nb0, more)
+      fwd_more(x, rest, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, ms0, nb0, more)
 
 law fwd:
   for xs: +List<Core.Bsr>
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +emarks: +List<Extent.ExtentMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +h: {Core.allIn(xs, Extent.keepBest(set, grammar, emarks, set)) == True{} : Bool}
   {Core.allIn(xs, set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, xs)
 
-def fwd(xs, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, h):
+def fwd(xs, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, h):
   match xs:
     case Nil{}:
       ({==}, Unit{})
     case Con{+x, +rest}:
       +kept = Extent.keepBest(set, grammar, emarks, set)
-      fwd_pair(x, rest, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got,
+      fwd_pair(x, rest, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got,
         kept_facts(set, grammar, emarks, set, x, Lemma.and_true_left(Core.member(x, kept), Core.allIn(rest, kept), h)),
-        fwd(rest, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, Lemma.and_true_right_side(Core.member(x, kept), Core.allIn(rest, kept), h)))
+        fwd(rest, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, Lemma.and_true_right_side(Core.member(x, kept), Core.allIn(rest, kept), h)))
 
-def back_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def back_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +inS: {Core.allIn(x <> rest, set) == True{} : Bool},
   ab: Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, x <> rest),
   later: {Core.allIn(rest, set) == True{} : Bool} -> Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, rest) -> {Core.allIn(rest, Extent.keepBest(set, grammar, emarks, set)) == True{} : Bool})
@@ -904,7 +913,7 @@ def back_pair(+x: Core.Bsr, +rest: +List<Core.Bsr>, +fuel: Nat, +grammar: +List<
     case (nx, abr):
       +kept = Extent.keepBest(set, grammar, emarks, set)
       +m = Lemma.and_true_left(Core.member(x, set), Core.allIn(rest, set), inS)
-      +nb = decide(Extent.beaten(grammar, emarks, set, x), x, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, {==}, nx)
+      +nb = decide(Extent.beaten(grammar, emarks, set, x), x, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, {==}, nx)
       Lemma.and_true_intro(Core.member(x, kept), Core.allIn(rest, kept), best_kept(set, grammar, emarks, set, x, m, nb),
         later(Lemma.and_true_right_side(Core.member(x, set), Core.allIn(rest, set), inS), abr))
 
@@ -912,47 +921,48 @@ law back:
   for xs: +List<Core.Bsr>
   for +fuel: Nat
   for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
   for +gmarks: +List<Guard.GuardMark>
   for +rmarks: +List<Prefer.RankMark>
   for +emarks: +List<Extent.ExtentMark>
   for +start: Nat
   for +input: +List<Nat>
   for +set: +List<Core.Bsr>
-  for +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  for +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   for +inS: {Core.allIn(xs, set) == True{} : Bool}
   for ab: Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, xs)
   {Core.allIn(xs, Extent.keepBest(set, grammar, emarks, set)) == True{} : Bool}
 
-def back(xs, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, inS, ab):
+def back(xs, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, inS, ab):
   match xs:
     case Nil{}:
       {==}
     case Con{+x, +rest}:
-      back_pair(x, rest, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, inS, ab, i2 => a2 => back(rest, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, i2, a2))
+      back_pair(x, rest, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, inS, ab, i2 => a2 => back(rest, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, i2, a2))
 
 # ======== THE THEOREM ========
 
-def sel_fwd(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def sel_fwd(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +tree: Core.Tree, pt: Core.ParseTree(grammar, start, input, tree),
   f: {Core.allIn(Core.steps([tree], 0n), set) == True{} : Bool} & Extent.AllBest(grammar, gmarks, rmarks, emarks, start, input, Core.steps([tree], 0n)))
   -> Extent.Selected(grammar, gmarks, rmarks, emarks, start, input, tree):
   match f:
     case (inS0, best):
       +inS = {inS0 : {Core.allIn(Core.steps([tree], 0n), set) == True{} : Bool}}
-      (in_chosen(fuel, grammar, gmarks, rmarks, start, input, set, got, tree, pt, inS), best)
+      (in_chosen(fuel, grammar, source, gmarks, rmarks, start, input, set, got, tree, pt, inS), best)
 
-def sel_back(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def sel_back(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +tree: Core.Tree, pt: Core.ParseTree(grammar, start, input, tree),
   s: Extent.Selected(grammar, gmarks, rmarks, emarks, start, input, tree)) -> {Core.allIn(Core.steps([tree], 0n), Extent.keepBest(set, grammar, emarks, set)) == True{} : Bool}:
   match s:
     case (ch, ab):
-      +inS = chosen_in(fuel, grammar, gmarks, rmarks, start, input, set, got, tree, pt, ch)
-      back(Core.steps([tree], 0n), fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, inS, ab)
+      +inS = chosen_in(fuel, grammar, source, gmarks, rmarks, start, input, set, got, tree, pt, ch)
+      back(Core.steps([tree], 0n), fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, inS, ab)
 
-def select_tree(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +set3: +List<Core.Bsr>,
-  +got: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
+def select_tree(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>, +set3: +List<Core.Bsr>,
+  +got: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>},
   +es: {Extent.keepBest(set, grammar, emarks, set) == set3 : +List<Core.Bsr>},
   +tree: Core.Tree, pt: Core.ParseTree(grammar, start, input, tree))
   -> ({Core.allIn(Core.steps([tree], 0n), set3) == True{} : Bool} -> Extent.Selected(grammar, gmarks, rmarks, emarks, start, input, tree)) &
@@ -963,23 +973,42 @@ def select_tree(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Gua
       +rl = rl0
       +xs = Core.steps([tree], 0n)
       +kept = Extent.keepBest(set, grammar, emarks, set)
-      (h => sel_fwd(fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, tree, {(rr, rl) : Core.ParseTree(grammar, start, input, tree)},
-          fwd(xs, fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, PO.to_kept(xs, kept, set3, es, h))),
-       s => PO.to_set(xs, kept, set3, es, sel_back(fuel, grammar, gmarks, rmarks, emarks, start, input, set, got, tree, {(rr, rl) : Core.ParseTree(grammar, start, input, tree)}, s)))
+      (h => sel_fwd(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, tree, {(rr, rl) : Core.ParseTree(grammar, start, input, tree)},
+          fwd(xs, fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, PO.to_kept(xs, kept, set3, es, h))),
+       s => PO.to_set(xs, kept, set3, es, sel_back(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, got, tree, {(rr, rl) : Core.ParseTree(grammar, start, input, tree)}, s)))
 
-def select_parts(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set3: +List<Core.Bsr>,
-  +em: {Extent.chosenSteps(fuel, grammar, gmarks, rmarks, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
+def select_parts(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<Extent.ExtentMark>, +start: Nat, +input: +List<Nat>, +set3: +List<Core.Bsr>,
+  +em: {Extent.chosenWith(fuel, grammar, source, gmarks, rmarks, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
   +e: {Extent.selectFrom(m, grammar, emarks) == Some{set3} : Maybe<&2, +List<Core.Bsr>>}) -> Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3):
   match m:
     case Some{+set}:
       +es = Equal.cong(Maybe<&2, +List<Core.Bsr>>, +List<Core.Bsr>, v => G.setOr(v, []), Some{Extent.keepBest(set, grammar, emarks, set)}, Some{set3}, e)
-      tree => pt => select_tree(fuel, grammar, gmarks, rmarks, emarks, start, input, set, set3, em, es, tree, pt)
+      tree => pt => select_tree(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set, set3, em, es, tree, pt)
     case None{}:
       Empty.absurd(Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3), G.none_not_some(set3, e))
 
-# THE MARKS SELECT EXACTLY THE SELECTED TREES: whenever the selecting oracle hands out a set,
-# a parse tree of the input uses only steps of that set exactly when phases 1 and 2 keep it
-# and none of its steps is out.
+# THE MARKS SELECT EXACTLY THE SELECTED TREES, FROM ANY SOURCE: whenever the selecting oracle
+# hands out a set, from the exact parser on G or from a factoring of G carried back, a parse
+# tree of G uses only steps of that set exactly when phases 1 and 2 keep it and none of its
+# steps is out, by the marks as written on G.
+law extent_with:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
+  for +gmarks: +List<Guard.GuardMark>
+  for +rmarks: +List<Prefer.RankMark>
+  for +emarks: +List<Extent.ExtentMark>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set3: +List<Core.Bsr>
+  for +got: {Extent.selectedWith(fuel, grammar, source, gmarks, rmarks, emarks, start, input) == Some{set3} : Maybe<&2, +List<Core.Bsr>>}
+  Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3)
+
+def extent_with(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set3, got):
+  +f = fuel
+  select_parts(Extent.chosenWith(f, grammar, source, gmarks, rmarks, start, input), f, grammar, source, gmarks, rmarks, emarks, start, input, set3, {==}, got)
+
+# THE MARKS SELECT EXACTLY THE SELECTED TREES: the same, from the exact parser on G.
 law extent_exact:
   for fuel: Nat
   for +grammar: +List<Core.Production>
@@ -993,5 +1022,4 @@ law extent_exact:
   Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3)
 
 def extent_exact(fuel, grammar, gmarks, rmarks, emarks, start, input, set3, got):
-  +f = fuel
-  select_parts(Extent.chosenSteps(f, grammar, gmarks, rmarks, start, input), f, grammar, gmarks, rmarks, emarks, start, input, set3, {==}, got)
+  extent_with(fuel, grammar, Oracle.Exact{}, gmarks, rmarks, emarks, start, input, set3, got)

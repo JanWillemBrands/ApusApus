@@ -14,6 +14,9 @@ import ./PROOF_PRUNE.bend as P
 import ./PROOF_DECIDE.bend as D
 import ./PROOF_GUARD.bend as PG
 import ./PROOF_PREFER.bend as PP
+import ./COVER.bend as C
+import ./PROOF_COVER.bend as PC
+import ./PROOF_FACTOR.bend as PF
 
 # THE ORACLE KEEPS EXACTLY THE CHOSEN TREES. The oracle keeps a step of the exact set when
 # phase 1 and phase 2 both answer Yes, and answers nothing when some verdict is Unknown. A
@@ -326,6 +329,75 @@ law exact_all:
 def exact_all(fuel, grammar, start, input, ex, e, tree, rr, rl):
   exact_parts(Prune.prunedSteps(fuel, grammar, start, input), fuel, grammar, start, input, ex, {==}, e, tree, rr, rl)
 
+# ======== EVERY STEP OF A PARSE TREE IS IN THE SOURCE ========
+#
+# From a factoring: F's tree for it (the factoring is a cover), whose steps are in F's exact set,
+# carried back.
+
+def cover_tree(+fuel: Nat, +g: +List<Core.Production>, +start: Nat, +f: +List<Core.Production>, +chain: +List<C.StepMap>, +input: +List<Nat>, +exF: +List<Core.Bsr>, +tree: Core.Tree,
+  +em: {Exact.exactSteps(fuel, f, start, input) == Some{exF} : Maybe<&2, +List<Core.Bsr>>},
+  r: &other: Core.Tree -> Core.ParseTree(f, start, input, other) & {Core.allIn(Core.steps([tree], 0n), C.liftChain(chain, Core.steps([other], 0n))) == True{} : Bool})
+  -> {Core.allIn(Core.steps([tree], 0n), C.liftChain(chain, exF)) == True{} : Bool}:
+  match r:
+    case (+other, (pt2, +h)):
+      match pt2:
+        case (rr2, rl2):
+          +inF = exact_all(fuel, f, start, input, exF, em, other, rr2, rl2)
+          PC.all_in_trans(Core.steps([tree], 0n), C.liftChain(chain, Core.steps([other], 0n)), C.liftChain(chain, exF), h,
+            PC.chain_mono(chain, Core.steps([other], 0n), exF, inF))
+
+def lifted_pick(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +prims: +List<C.Prim>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>,
+  +em: {Exact.exactSteps(fuel, C.grammarOf(prims, grammar), start, input) == m : Maybe<&2, +List<Core.Bsr>>},
+  +e: {Oracle.liftSome(C.chainOf(prims, grammar), m) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
+  +ok: {C.okPrims(prims, grammar) == True{} : Bool},
+  +tree: Core.Tree,
+  +rr: {Core.reads([tree], grammar, [Core.Nonterminal{start, Core.Anything{}}], input, 0n) == True{} : Bool},
+  +rl: {List.length(&2, Nat, Core.leaves([tree])) == List.length(&2, Nat, input) : Nat}) -> {Core.allIn(Core.steps([tree], 0n), ex) == True{} : Bool}:
+  match m:
+    case Some{+exF}:
+      +chain = C.chainOf(prims, grammar)
+      +es = Equal.cong(Maybe<&2, +List<Core.Bsr>>, +List<Core.Bsr>, v => G.setOr(v, []), Some{C.liftChain(chain, exF)}, Some{ex}, e)
+      %es : {Core.allIn(Core.steps([tree], 0n), _) == True{} : Bool}
+      cover_tree(fuel, grammar, start, C.grammarOf(prims, grammar), chain, input, exF, tree, em,
+        PF.factor_covers(prims, grammar, start, ok)(input, tree, (rr, rl)))
+    case None{}:
+      Empty.absurd({Core.allIn(Core.steps([tree], 0n), ex) == True{} : Bool}, G.none_not_some(ex, e))
+
+def factored_pick(b: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +prims: +List<C.Prim>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>,
+  +eb: {b == C.okPrims(prims, grammar) : Bool},
+  +e: {Oracle.factoredSteps(b, fuel, grammar, prims, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
+  +tree: Core.Tree,
+  +rr: {Core.reads([tree], grammar, [Core.Nonterminal{start, Core.Anything{}}], input, 0n) == True{} : Bool},
+  +rl: {List.length(&2, Nat, Core.leaves([tree])) == List.length(&2, Nat, input) : Nat}) -> {Core.allIn(Core.steps([tree], 0n), ex) == True{} : Bool}:
+  match b:
+    case True{}:
+      lifted_pick(Exact.exactSteps(fuel, C.grammarOf(prims, grammar), start, input), fuel, grammar, prims, start, input, ex, {==}, e,
+        Equal.sym(Bool, True{}, C.okPrims(prims, grammar), eb), tree, rr, rl)
+    case False{}:
+      Empty.absurd({Core.allIn(Core.steps([tree], 0n), ex) == True{} : Bool}, G.none_not_some(ex, e))
+
+# Every step of a parse tree of the input is in the source's set: the exact parser's, or a
+# factoring's carried back.
+law source_all:
+  for +fuel: Nat
+  for +grammar: +List<Core.Production>
+  for source: Oracle.Source
+  for +start: Nat
+  for +input: +List<Nat>
+  for +ex: +List<Core.Bsr>
+  for +e: {Oracle.sourceSteps(fuel, grammar, source, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>}
+  for +tree: Core.Tree
+  for +rr: {Core.reads([tree], grammar, [Core.Nonterminal{start, Core.Anything{}}], input, 0n) == True{} : Bool}
+  for +rl: {List.length(&2, Nat, Core.leaves([tree])) == List.length(&2, Nat, input) : Nat}
+  {Core.allIn(Core.steps([tree], 0n), ex) == True{} : Bool}
+
+def source_all(fuel, grammar, source, start, input, ex, e, tree, rr, rl):
+  match source:
+    case Oracle.Exact{}:
+      exact_all(fuel, grammar, start, input, ex, e, tree, rr, rl)
+    case Oracle.Factored{+prims}:
+      factored_pick(C.okPrims(prims, grammar), fuel, grammar, prims, start, input, ex, {==}, e, tree, rr, rl)
+
 # ======== THE WALKS OVER A TREE'S STEPS ========
 
 law fwd:
@@ -425,8 +497,8 @@ def to_set(xs, kept, set, es, h):
   %es : {Core.allIn(xs, _) == True{} : Bool}
   h
 
-def embed_tree(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>, +set: +List<Core.Bsr>,
-  +ee: {Exact.exactSteps(fuel, grammar, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
+def embed_tree(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>, +set: +List<Core.Bsr>,
+  +ee: {Oracle.sourceSteps(fuel, grammar, source, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
   +nu: {Oracle.anyUnknown(ex, fuel, grammar, gmarks, rmarks, start, input) == False{} : Bool},
   +es: {Oracle.keepYes(ex, fuel, grammar, gmarks, rmarks, start, input) == set : +List<Core.Bsr>},
   +tree: Core.Tree, pt: Core.ParseTree(grammar, start, input, tree))
@@ -439,28 +511,47 @@ def embed_tree(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guar
       +xs = Core.steps([tree], 0n)
       +kept = Oracle.keepYes(ex, fuel, grammar, gmarks, rmarks, start, input)
       (h => fwd(xs, ex, fuel, grammar, gmarks, rmarks, start, input, to_kept(xs, kept, set, es, h)),
-       a => to_set(xs, kept, set, es, back(xs, ex, fuel, grammar, gmarks, rmarks, start, input, a, exact_all(fuel, grammar, start, input, ex, ee, tree, rr, rl), nu)))
+       a => to_set(xs, kept, set, es, back(xs, ex, fuel, grammar, gmarks, rmarks, start, input, a, source_all(fuel, grammar, source, start, input, ex, ee, tree, rr, rl), nu)))
 
-def oracle_pick(b: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>, +set: +List<Core.Bsr>,
-  +ee: {Exact.exactSteps(fuel, grammar, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
+def oracle_pick(b: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +ex: +List<Core.Bsr>, +set: +List<Core.Bsr>,
+  +ee: {Oracle.sourceSteps(fuel, grammar, source, start, input) == Some{ex} : Maybe<&2, +List<Core.Bsr>>},
   +eb: {b == Oracle.anyUnknown(ex, fuel, grammar, gmarks, rmarks, start, input) : Bool},
   +e: {Oracle.oraclePick(b, ex, fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
   match b:
     case False{}:
       +nu = Equal.sym(Bool, False{}, Oracle.anyUnknown(ex, fuel, grammar, gmarks, rmarks, start, input), eb)
       +es = Equal.cong(Maybe<&2, +List<Core.Bsr>>, +List<Core.Bsr>, v => G.setOr(v, []), Some{Oracle.keepYes(ex, fuel, grammar, gmarks, rmarks, start, input)}, Some{set}, e)
-      tree => pt => embed_tree(fuel, grammar, gmarks, rmarks, start, input, ex, set, ee, nu, es, tree, pt)
+      tree => pt => embed_tree(fuel, grammar, source, gmarks, rmarks, start, input, ex, set, ee, nu, es, tree, pt)
     case True{}:
       Empty.absurd(Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
 
-def oracle_parts(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +em: {Exact.exactSteps(fuel, grammar, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
+def oracle_parts(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +em: {Oracle.sourceSteps(fuel, grammar, source, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
   +e: {Oracle.oracleFrom(m, fuel, grammar, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}) -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
   match m:
     case Some{+ex}:
-      oracle_pick(Oracle.anyUnknown(ex, fuel, grammar, gmarks, rmarks, start, input), fuel, grammar, gmarks, rmarks, start, input, ex, set, em, {==}, e)
+      oracle_pick(Oracle.anyUnknown(ex, fuel, grammar, gmarks, rmarks, start, input), fuel, grammar, source, gmarks, rmarks, start, input, ex, set, em, {==}, e)
     case None{}:
       Empty.absurd(Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set), G.none_not_some(set, e))
+
+# THE ORACLE ON ANY SOURCE KEEPS EXACTLY THE CHOSEN TREES. Whatever the source, the exact
+# parser on G or on a factoring of G carried back: whenever the oracle hands out a set, a parse
+# tree of G uses only its steps exactly when it is chosen, by the marks as written on G.
+law oracle_with:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
+  for +gmarks: +List<Guard.GuardMark>
+  for +rmarks: +List<Prefer.RankMark>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for +got: {Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set)
+
+def oracle_with(fuel, grammar, source, gmarks, rmarks, start, input, set, got):
+  +f = fuel
+  oracle_parts(Oracle.sourceSteps(f, grammar, source, start, input), f, grammar, source, gmarks, rmarks, start, input, set, {==}, got)
 
 # THE ORACLE KEEPS EXACTLY THE CHOSEN TREES: whenever it hands out a set, a parse tree of
 # the input uses only steps of that set exactly when every one of its steps keeps the rules
@@ -477,5 +568,4 @@ law oracle_exact:
   Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set)
 
 def oracle_exact(fuel, grammar, gmarks, rmarks, start, input, set, got):
-  +f = fuel
-  oracle_parts(Exact.exactSteps(f, grammar, start, input), f, grammar, gmarks, rmarks, start, input, set, {==}, got)
+  oracle_with(fuel, grammar, Oracle.Exact{}, gmarks, rmarks, start, input, set, got)

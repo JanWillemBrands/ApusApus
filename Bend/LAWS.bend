@@ -14,6 +14,9 @@ import ./LL1.bend as LL
 import ./TABLES.bend as T
 import ./PREDICT.bend as Pr
 import ./SUPPORT.bend as Sup
+import ./VIEW.bend as View
+import ./LAZY.bend as Lz
+import ./COVER.bend as C
 import ./PROOF_RUN.bend as R
 import ./PROOF_NEEDS.bend as N
 import ./PROOF_GROW.bend as GW
@@ -319,3 +322,233 @@ law seeds_one_at:
   for +a1: {Gll.admits(Gll.Allowed{Pr.predictSets(grammar, T.growFirsts(fuel, grammar, Sets.growNulls(fuel, grammar, []), []), T.growFollows(fuel, grammar, T.growFirsts(fuel, grammar, Sets.growNulls(fuel, grammar, []), []), Sets.growNulls(fuel, grammar, []), [T.FollowFact{start, None{}}]), Sets.growNulls(fuel, grammar, []))}, q1, tok) == True{} : Bool}
   for +a2: {Gll.admits(Gll.Allowed{Pr.predictSets(grammar, T.growFirsts(fuel, grammar, Sets.growNulls(fuel, grammar, []), []), T.growFollows(fuel, grammar, T.growFirsts(fuel, grammar, Sets.growNulls(fuel, grammar, []), []), Sets.growNulls(fuel, grammar, []), [T.FollowFact{start, None{}}]), Sets.growNulls(fuel, grammar, []))}, q2, tok) == True{} : Bool}
   Empty
+
+# ======== STEPS AND THE LAZY PARSER ========
+
+# A CLOSED SET OF STEPS MISSES NOTHING. The steps imply a GLL state (VIEW.bend): descriptors,
+# clusters, return edges and pops read off the steps. Whenever that state passes the
+# closedness check, every step of every parse tree is in the steps, whichever algorithm
+# computed them.
+law steps_every_parse_step:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +steps: +List<Core.Bsr>
+  for +set: +List<Core.Bsr>
+  for +got: {View.checkedSteps(fuel, grammar, start, input, steps) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Core.EveryParseStep(grammar, start, input, set)
+
+# THE LAZY PARSER MISSES NOTHING. Whenever the lazy parser (LAZY.bend: GLL with
+# prediction, run in place where the grammar is deterministic) hands out a set of steps, every
+# step of every parse tree is in it.
+law lazy_every_parse_step:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for +got: {Lz.lazySteps(fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Core.EveryParseStep(grammar, start, input, set)
+
+# THE LAZY PARSER ALWAYS ANSWERS. With the predicting parser's fuel, `lazySteps` hands out
+# its steps.
+law lazy_answers:
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  {R.isAnswer(Lz.lazySteps(1n+Nat.add(List.length(&2, Gll.Desc, Run.univ(grammar, input)), GW.tableSize(grammar, start)), grammar, start, input)) == True{} : Bool}
+
+# THE LAZY PARSER SAVES WORK. When the plain engine ends in a closed state and the lazy parser, with any
+# predictor, ends in a supported state (every fact in it is needed, SUPPORT.bend), every fact of
+# the lazy parser's state is in the plain one: the lazy parser adds no task, cluster, edge, pop or step.
+law lazy_saves_work:
+  for fuelPlain: Nat
+  for fuelOther: Nat
+  for +pr: Gll.Pred
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +plain: Gll.GState
+  for +other: Gll.GState
+  for +gotPlain: {Sup.closedState(fuelPlain, grammar, start, input) == Some{plain} : Maybe<&2, Gll.GState>}
+  for +gotOther: {Lz.supportedState(fuelOther, pr, grammar, start, input) == Some{other} : Maybe<&2, Gll.GState>}
+  {Sup.factsWithin(Sup.factsOf(other), plain) == True{} : Bool}
+
+# ======== COVERS ========
+
+# COVERS COMPOSE. F₁ covers G through chain c₁ and F₂ covers F₁ through c₂ (COVER.bend: every
+# parse tree of the first grammar has a parse tree of the second whose steps, carried back,
+# include its steps): then F₂ covers G through c₁ followed by c₂.
+law covers_chain:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +f1: +List<Core.Production>
+  for +s1: Nat
+  for +f2: +List<Core.Production>
+  for +s2: Nat
+  for +c1: +List<C.StepMap>
+  for +c2: +List<C.StepMap>
+  for cov1: C.Covers(g, start, f1, s1, c1)
+  for cov2: C.Covers(f1, s1, f2, s2, c2)
+  C.Covers(g, start, f2, s2, List.append(&2, C.StepMap, c1, c2))
+
+# A COVER CARRIES EVERY PARSE STEP BACK. When a set has every step of every parse tree of F, and
+# F covers G, the set carried back has every step of every parse tree of G.
+law cover_every_parse_step:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +f: +List<Core.Production>
+  for +startF: Nat
+  for +chain: +List<C.StepMap>
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for cover: C.Covers(g, start, f, startF, chain)
+  for every: C.EveryTreeIn(f, startF, input, set)
+  Core.EveryParseStep(g, start, input, C.liftChain(chain, set))
+
+# THE LAZY PARSER ON A COVER MISSES NOTHING OF THE GRAMMAR AS WRITTEN. Run on F, which covers G,
+# its steps carried back have every step of every parse tree of G.
+law lazy_cover_every_parse_step:
+  for fuel: Nat
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +f: +List<Core.Production>
+  for +startF: Nat
+  for +chain: +List<C.StepMap>
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for cover: C.Covers(g, start, f, startF, chain)
+  for +got: {Lz.lazySteps(fuel, f, startF, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Core.EveryParseStep(g, start, input, C.liftChain(chain, set))
+
+# INLINE IS A COVER. For production p, X = Y γ (Y read with need Anything, Y ≠ X), and a dead
+# nonterminal that is neither X nor Y, the grammar `inline` makes (p killed, then one new
+# production X = β γ for each production Y = β) covers G through the inline's map.
+law inline_covers:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +p: Nat
+  for +y: Nat
+  for +gamma: +List<Core.Sym>
+  for +dead: Nat
+  for +hp: {Core.rhsOf(g, p) == Core.Nonterminal{y, Core.Anything{}} <> gamma : +List<Core.Sym>}
+  for +nx: {Nat.is_eq(C.lhsAt(g, p), y) == False{} : Bool}
+  for +ndx: {Nat.is_eq(dead, C.lhsAt(g, p)) == False{} : Bool}
+  for +ndy: {Nat.is_eq(dead, y) == False{} : Bool}
+  C.Covers(g, start, C.inlined(g, p, y, gamma, dead), start,
+    [C.StepMap{List.length(&2, Core.Production, g), C.inlineBlockRules(g, y, p, List.length(&2, Core.Sym, gamma), List.length(&2, Core.Production, g), 0n)}])
+
+# INLINE RETURNS THAT GRAMMAR AND MAP, when production p is X = Y γ.
+law inline_is:
+  for +g: +List<Core.Production>
+  for +p: Nat
+  for +y: Nat
+  for +gamma: +List<Core.Sym>
+  for +dead: Nat
+  for +hp: {Core.rhsOf(g, p) == Core.Nonterminal{y, Core.Anything{}} <> gamma : +List<Core.Sym>}
+  {C.inline(g, p, dead) == (C.inlined(g, p, y, gamma, dead),
+     C.StepMap{List.length(&2, Core.Production, g), C.inlineBlockRules(g, y, p, List.length(&2, Core.Sym, gamma), List.length(&2, Core.Production, g), 0n)}) : +List<Core.Production> & C.StepMap}
+
+# ABSTRACT IS A COVER. For productions p0 rest of X whose first 1 + a0 items are those of p0 (α),
+# the grammar `abstract` makes (p0 rest killed, X = α N at |G|, N = γ for the t-th of them at
+# |G| + 1 + t) covers G through the abstract's map: steps over α by Same, steps over γ by
+# Joined. N and dead need not be fresh.
+law abstract_covers:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +x: Nat
+  for +p0: Nat
+  for +rest: +List<Nat>
+  for +a0: Nat
+  for +n: Nat
+  for +dead: Nat
+  for +hs: {C.shares(p0 <> rest, g, x, 1n+a0, C.takeN(1n+a0, Core.rhsOf(g, p0))) == True{} : Bool}
+  for +hal: {List.length(&2, Core.Sym, C.takeN(1n+a0, Core.rhsOf(g, p0))) == 1n+a0 : Nat}
+  C.Covers(g, start, C.abstracted(g, x, p0, rest, 1n+a0, n, dead), start,
+    [C.StepMap{List.length(&2, Core.Production, g), C.absRules(p0 <> rest, g, 1n+a0, List.length(&2, Core.Production, g), 0n)}])
+
+# ABSTRACT RETURNS THAT GRAMMAR AND MAP.
+law abstract_is:
+  for +g: +List<Core.Production>
+  for +x: Nat
+  for +p0: Nat
+  for +rest: +List<Nat>
+  for +a: Nat
+  for +n: Nat
+  for +dead: Nat
+  {C.abstract(g, x, p0 <> rest, a, n, dead) == (C.abstracted(g, x, p0, rest, a, n, dead),
+     C.StepMap{List.length(&2, Core.Production, g), C.absRules(p0 <> rest, g, a, List.length(&2, Core.Production, g), 0n)}) : +List<Core.Production> & C.StepMap}
+
+
+# GROUP IS A COVER. For productions p0 rest of X, the grammar `group` makes (X = B, B = the
+# right sides) covers G through the group's map. B and dead need not be fresh.
+law group_covers:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +x: Nat
+  for +p0: Nat
+  for +rest: +List<Nat>
+  for +b: Nat
+  for +dead: Nat
+  for +hs: {C.shares(p0 <> rest, g, x, 0n, []) == True{} : Bool}
+  C.Covers(g, start, C.abstracted(g, x, p0, rest, 0n, b, dead), start, [C.StepMap{List.length(&2, Core.Production, g), C.groupRules(p0 <> rest, g, List.length(&2, Core.Production, g), 0n)}])
+
+# LOOP IS A COVER. For X = B and X = X R, X's only productions, with every production of R
+# starting with a terminal, the grammar `loop` makes (X = B L, L = R L | ε) covers G through the
+# loop's map: a round's steps find the start of the X node it extends through the roots.
+law loop_covers:
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +x: Nat
+  for +pb: Nat
+  for +pr: Nat
+  for +l: Nat
+  for +dead: Nat
+  for +ok: {C.loopOkAt(g, x, pb, pr) == True{} : Bool}
+  C.Covers(g, start, C.grammarPart(C.loop(g, x, pb, pr, l, dead)), start, [C.mapPart(C.loop(g, x, pb, pr, l, dead))])
+
+# A FACTORING IS A COVER. The primitives of a factoring (COVER.bend, `Prim`), each admitted by
+# its check on the grammar it is applied to (`okPrims`), make a grammar that covers G through
+# their maps.
+law factor_covers:
+  for prims: +List<C.Prim>
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +ok: {C.okPrims(prims, g) == True{} : Bool}
+  C.Covers(g, start, C.grammarOf(prims, g), start, C.chainOf(prims, g))
+
+# ======== THE PHASES THROUGH A FACTORING ========
+#
+# The oracles of G may filter the steps of a factoring of G, carried back, instead of G's own
+# (ORACLE.bend, `Source`). The set carried back may hold steps no parse tree of G uses; a verdict
+# depends on G, the marks and the input, never on the set, and dead wood is dropped, so they
+# keep and select exactly the same trees, for every combination of marks.
+
+# THE ORACLE ON ANY SOURCE KEEPS EXACTLY THE CHOSEN TREES (phases 1 and 2), by the marks as
+# written on G.
+law oracle_with:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
+  for +gmarks: +List<Guard.GuardMark>
+  for +rmarks: +List<Prefer.RankMark>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for +got: {Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set)
+
+# THE MARKS SELECT EXACTLY THE SELECTED TREES FROM ANY SOURCE (phase 3).
+law extent_with:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
+  for +gmarks: +List<Guard.GuardMark>
+  for +rmarks: +List<Prefer.RankMark>
+  for +emarks: +List<Extent.ExtentMark>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set3: +List<Core.Bsr>
+  for +got: {Extent.selectedWith(fuel, grammar, source, gmarks, rmarks, emarks, start, input) == Some{set3} : Maybe<&2, +List<Core.Bsr>>}
+  Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3)

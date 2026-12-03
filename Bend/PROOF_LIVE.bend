@@ -378,23 +378,41 @@ def live_ok(out, t, e):
     case Extent.Live{+ok, +kept, +trees}:
       ok_true(ok, kept, t, e)
 
-def lf_some(+fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +s0: +List<Core.Bsr>, +set: +List<Core.Bsr>,
-  +eo: {Oracle.oracleSteps(fuel, grammar, gmarks, rmarks, start, input) == Some{s0} : Maybe<&2, +List<Core.Bsr>>},
+def lf_some(+fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +s0: +List<Core.Bsr>, +set: +List<Core.Bsr>,
+  +eo: {Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input) == Some{s0} : Maybe<&2, +List<Core.Bsr>>},
   +el: {Extent.livePick(liveOf(fuel, grammar, start, input, s0)) == Some{set} : Maybe<&2, +List<Core.Bsr>>})
   -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
   +L = liveOf(fuel, grammar, start, input, s0)
   %live_eq(L, set, el) : Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, _)
-  embeds_live(fuel, grammar, start, input, s0, gmarks, rmarks, live_ok(L, set, el), PO.oracle_exact(fuel, grammar, gmarks, rmarks, start, input, s0, eo))
+  embeds_live(fuel, grammar, start, input, s0, gmarks, rmarks, live_ok(L, set, el), PO.oracle_with(fuel, grammar, source, gmarks, rmarks, start, input, s0, eo))
 
-def lf_from(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
-  +eo: {Oracle.oracleSteps(fuel, grammar, gmarks, rmarks, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
+def lf_from(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>, +set: +List<Core.Bsr>,
+  +eo: {Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input) == m : Maybe<&2, +List<Core.Bsr>>},
   +el: {Extent.liveFrom(m, fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>})
   -> Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set):
   match m:
     case Some{+s0}:
-      lf_some(fuel, grammar, gmarks, rmarks, start, input, s0, set, eo, el)
+      lf_some(fuel, grammar, source, gmarks, rmarks, start, input, s0, set, eo, el)
     case None{}:
       Empty.absurd(Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set), G.none_not_some(set, el))
+
+# THE LIVE SET OF ANY SOURCE EMBEDS EXACTLY THE CHOSEN TREES: the oracle's set from the exact
+# parser on G or from a factoring carried back, without dead wood.
+law live_with:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +source: Oracle.Source
+  for +gmarks: +List<Guard.GuardMark>
+  for +rmarks: +List<Prefer.RankMark>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +set: +List<Core.Bsr>
+  for +el: {Extent.liveFrom(Oracle.oracleWith(fuel, grammar, source, gmarks, rmarks, start, input), fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set)
+
+def live_with(fuel, grammar, source, gmarks, rmarks, start, input, set, el):
+  +f = fuel
+  lf_from(Oracle.oracleWith(f, grammar, source, gmarks, rmarks, start, input), f, grammar, source, gmarks, rmarks, start, input, set, {==}, el)
 
 # THE LIVE SET EMBEDS EXACTLY THE CHOSEN TREES: whatever `liveFrom` hands out for the
 # oracle's set, a parse tree uses only its steps when, and only when, it is chosen.
@@ -410,5 +428,4 @@ law live_embeds:
   Oracle.EmbedsChosen(grammar, gmarks, rmarks, start, input, set)
 
 def live_embeds(fuel, grammar, gmarks, rmarks, start, input, set, el):
-  +f = fuel
-  lf_from(Oracle.oracleSteps(f, grammar, gmarks, rmarks, start, input), f, grammar, gmarks, rmarks, start, input, set, {==}, el)
+  live_with(fuel, grammar, Oracle.Exact{}, gmarks, rmarks, start, input, set, el)

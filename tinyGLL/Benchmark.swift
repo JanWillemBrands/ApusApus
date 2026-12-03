@@ -84,7 +84,7 @@ nonisolated enum Benchmark {
 
         /// A parser with the grammar already read, so only parseInput() lands in the timing.
         func prepared(length: Int) throws -> Parser {
-            let parser = Parser(syntax: syntax, input: String(repeating: "b", count: length))
+            let parser = LazyCNP(syntax: syntax, input: String(repeating: "b", count: length))
             try parser.parseGrammar()
             return parser
         }

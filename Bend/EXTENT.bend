@@ -431,5 +431,12 @@ def selectFrom(found: Maybe<&2, +List<Core.Bsr>>, +grammar: +List<Core.Productio
       None{}
 
 # THE SELECTING ORACLE: the chosen set without the steps that are out.
+def chosenWith(fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+  +f = fuel
+  coverFrom(liveFrom(Oracle.oracleWith(f, grammar, source, gmarks, rmarks, start, input), f, grammar, start, input), f, grammar, start, input)
+
+def selectedWith(fuel: Nat, +grammar: +List<Core.Production>, +source: Oracle.Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<ExtentMark>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+  selectFrom(chosenWith(fuel, grammar, source, gmarks, rmarks, start, input), grammar, emarks)
+
 def selectedSteps(fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +emarks: +List<ExtentMark>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
   selectFrom(chosenSteps(fuel, grammar, gmarks, rmarks, start, input), grammar, emarks)

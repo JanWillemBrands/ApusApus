@@ -6,7 +6,7 @@
 //  binary subtree sets" draws it (§5.1, and the worked CRF for `abaa` in §5.4).
 //
 //    (X, k)              a cluster node — an oval. X was entered at input position k.
-//    Y ::= α X · β, i    a return node — a box. A call to X made from that grammar slot,
+//    Y = α X · β, i    a return node — a box. A call to X made from that grammar slot,
 //                        in a frame that began at input position i.
 //
 //  Edges run from a cluster to each of its children, leftwards, so the children of (X, k)
@@ -14,7 +14,7 @@
 //  every cluster that names it, which is the sharing that keeps the CRF cubic.
 //
 //  There is no edge for the return step itself, because a return node's label already is
-//  one: `Y ::= α X · β, i` returns into the cluster (Y, i). Reading down the stack means
+//  one: `Y = α X · β, i` returns into the cluster (Y, i). Reading down the stack means
 //  reading the labels, which the inspector will follow for you.
 //
 
@@ -43,9 +43,10 @@ struct CRFSnapshot {
 
     init() {}
 
-    init(crf: [ParsePosition: ParseCluster], root definition: GrammarNode?) {
+    init(crf: [ClusterKey: ParseCluster], root definition: GrammarNode?) {
         clusters = crf
-            .map { Cluster(key: $0.key, returns: $0.value.returns.sorted(), pops: $0.value.pops.sorted()) }
+            .map { Cluster(key: ParsePosition(slot: $0.key.definition, index: $0.key.start), returns: $0.value.returns.map { ParsePosition(slot: $0.slot, index: $0.index, need: $0.need) }.sorted(),
+                         pops: Set($0.value.pops.map(\.end)).sorted()) }
             .sorted { ($0.index, String($0.nonTerminal.name)) < ($1.index, String($1.nonTerminal.name)) }
         root = definition.map { ParsePosition(slot: $0, index: 0) }
     }
@@ -61,14 +62,24 @@ struct CRFSnapshot {
 
 // MARK: - Labels
 
-/// A return node's label is a grammar slot, `Y ::= α X · β`, so it needs the production the
+/// A return node's label is a grammar slot, `Y = α X · β`, so it needs the production the
 /// call was made from — not just the nonterminal being called. All of it is recoverable from
 /// the RHS reference node the engine stores: walking its `seq` chain reaches the alternate's
 /// END node, whose `seq` is the LHS Y and whose `alt` is the head of the alternate's body.
 enum CRFLabels {
 
-    /// `S ::= A · CaB` — the alternate holding `reference`, dotted just after it.
+    /// `S = A · CaB` — the alternate holding `reference`, dotted just after it.
     static func slot(after reference: GrammarNode) -> String {
+        // The engines store the calls of the factored copy (Factor.swift), where the walk to END
+        // can stop at a FORK; so such a call is labelled by the occurrences as written it
+        // stands for, its origins.
+        if !reference.origins.isEmpty {
+            return reference.origins.map { writtenSlot(after: $0) }.joined(separator: "  |  ")
+        }
+        return writtenSlot(after: reference)
+    }
+
+    private static func writtenSlot(after reference: GrammarNode) -> String {
         guard let end = alternateEnd(from: reference),
               let definition = end.seq,
               let head = end.alt else {
@@ -91,17 +102,22 @@ enum CRFLabels {
         } else {
             let before = symbols[...dotAfter].joined()
             let after = symbols[(dotAfter + 1)...].joined()
-            // The paper writes a slot at the end of a production tight — `S ::= aAB·` —
+            // The paper writes a slot at the end of a production tight — `S = aAB·` —
             // and spaces the dot only when symbols follow it.
             body = after.isEmpty ? before + dot : "\(before) \(dot) \(after)"
         }
-        return "\(definition.name) ::= \(body)"
+        return "\(definition.name) = \(body)"
     }
 
     /// The LHS nonterminal whose production `reference` appears in. Paired with a return
     /// node's own index it names the cluster that node returns into — the next frame down.
     static func enclosingDefinition(of reference: GrammarNode) -> GrammarNode? {
-        alternateEnd(from: reference)?.seq
+        alternateEnd(from: reference.origins.first ?? reference)?.seq
+    }
+
+    /// The definition as written a cluster's definition stands for, for its production.
+    static func written(_ definition: GrammarNode) -> GrammarNode {
+        definition.origins.first ?? definition
     }
 
     private static func alternateEnd(from reference: GrammarNode) -> GrammarNode? {
@@ -464,7 +480,7 @@ struct StackDiagramView: View {
         InspectorSection("Cluster node") {
             InspectorRow("label", node.label)
             InspectorRow("entered at", "\(node.position.index)")
-            InspectorRow("production", node.position.slot.production)
+            InspectorRow("production", CRFLabels.written(node.position.slot).production)
             InspectorRow("children", "\(cluster?.returns.count ?? 0)")
             // The paper's contingent return set P, which for this node is the set of input
             // positions the call has been seen to reach.
@@ -510,7 +526,10 @@ struct StackDiagramView: View {
             InspectorRow("edges", "\(snapshot.edgeCount)")
         }
 
-        Text("An oval is a cluster node (X, k): the nonterminal X was entered at input position k. A box is a return node Y ::= \u{03B1}X \u{00B7} \u{03B2}, i: a call to X from that slot, in a frame that began at i — and so the frame below it is (Y, i).")
+        Text("An oval is a cluster node (X, k): the nonterminal X was entered at input position k. A box is a return node Y = \u{03B1}X \u{00B7} \u{03B2}, i: a call to X from that slot, in a frame that began at i — and so the frame below it is (Y, i).")
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+        Text("Lazy CNP makes a cluster only where a call can be shared. A call that runs in place, as in recursive descent, leaves none, so a deterministic parse shows little more than the start symbol's.")
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
     }
@@ -568,5 +587,10 @@ private struct CRFNodeBadge: View {
 
 #Preview("Stack — ambiguous") {
     StackDiagramView(snapshot: ParseResult.previewAmbiguous.crf)
+        .frame(width: 1000, height: 560)
+}
+
+#Preview("Stack — EBNF") {
+    StackDiagramView(snapshot: ParseResult.preview(grammar: "S = { A | b } [ c ] . A = a | a d .", input: "abac").crf)
         .frame(width: 1000, height: 560)
 }

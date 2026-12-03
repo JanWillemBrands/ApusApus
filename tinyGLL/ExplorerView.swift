@@ -38,7 +38,8 @@ struct ExplorerView: View {
                                       yields: model.result.yields)
                     .id(model.parseID)
             case .grammar:
-                GrammarDiagramView(definitions: model.result.definitions,
+                GrammarDiagramView(written: model.result.definitions,
+                                   factored: model.result.factored,
                                    yields: model.result.yields)
             case .stack:
                 StackDiagramView(snapshot: model.result.crf)
@@ -277,8 +278,14 @@ struct ParserCommands: Commands {
 
             Divider()
 
-            Button("Generate Parser…") { model.generateParser() }
-                .keyboardShortcut("g")
+            Button(model.grammarHasBrackets ? "Generate CNP Parser… (BNF only)" : "Generate CNP Parser…") {
+                model.generateParser()
+            }
+            .keyboardShortcut("g")
+            .disabled(!model.canGenerate || model.grammarHasBrackets)
+
+            Button("Generate LazyCNP Parser…") { model.generateLazyParser() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(!model.canGenerate)
 
             Button("Benchmark…") { model.isShowingBenchmark = true }

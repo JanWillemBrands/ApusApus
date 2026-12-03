@@ -8,11 +8,18 @@ import ./PROOF_DECIDE.bend as ProofDecide
 import ./PROOF_EXACT.bend as ProofExact
 import ./PROOF_EXTENT.bend as ProofExtent
 import ./PROOF_EXTENT_ANSWERS.bend as ProofExtentAnswers
+import ./PROOF_FACTOR.bend as ProofFactor
+import ./PROOF_GROUP.bend as ProofGroup
+import ./PROOF_LOOP.bend as ProofLoop
 import ./PROOF_FOUND.bend as ProofFound
 import ./PROOF_GLL.bend as ProofGll
 import ./PROOF_GROUND.bend as ProofGround
 import ./PROOF_GROW.bend as ProofGrow
 import ./PROOF_GUARD.bend as ProofGuard
+import ./PROOF_LAZY.bend as ProofLazy
+import ./PROOF_COVER.bend as ProofCover
+import ./PROOF_INLINE.bend as ProofInline
+import ./PROOF_ABSTRACT.bend as ProofAbstract
 import ./PROOF_HOLD.bend as ProofHold
 import ./PROOF_LIVE.bend as ProofLive
 import ./PROOF_LL1.bend as ProofLl1
@@ -33,6 +40,7 @@ import ./PROOF_STATE.bend as ProofState
 import ./PROOF_SUPPORT.bend as ProofSupport
 import ./PROOF_TABLES.bend as ProofTables
 import ./PROOF_TREE.bend as ProofTree
+import ./PROOF_VIEW.bend as ProofView
 import ./PROOF_VERDICT.bend as ProofVerdict
 import ./PROOF_WINSIDE.bend as ProofWinside
 import ./PROOF_WITNESS.bend as ProofWitness
@@ -68,6 +76,22 @@ import ./PROOF_WSOUND.bend as ProofWsound
 #     PROOF_TABLES   no conflict by the tables means LL(1): tables_ll1_sound
 #     PROOF_LL1      an LL(1) grammar is unambiguous, LL(1) at x decides x: ll1_unambiguous, ll1_at
 #     PROOF_LL1_AT_TABLES  the same at one nonterminal: tables_ll1_at, seeds_one_at
+#   Steps and the lazy parser
+#     PROOF_VIEW     a closed set of steps, however computed, misses no step of any parse tree:
+#                    steps_every_parse_step
+#     PROOF_LAZY   the lazy parser misses no step of any parse tree, always answers, and
+#                    saves work: lazy_every_parse_step, lazy_answers, lazy_saves_work
+#   Covers
+#     PROOF_COVER    covers compose and carry every parse step back, also from the lazy
+#                    parser: covers_chain, cover_every_parse_step, lazy_cover_every_parse_step
+#     PROOF_INLINE   inline is a cover: inline_covers, inline_is
+#     PROOF_ABSTRACT abstract is a cover: abstract_covers, abstract_is
+#     PROOF_GROUP    group is a cover: group_covers
+#     PROOF_LOOP     loop (left recursion as right recursion of L) is a cover: loop_covers
+#     PROOF_FACTOR   a factoring, its primitives admitted, is a cover: factor_covers
+#   The phases through a factoring
+#     PROOF_ORACLE, PROOF_EXTENT  the oracles on G's steps or a factoring's carried back keep
+#                    and select exactly the same trees: oracle_with, extent_with
 #
 #
 # The rest are the steps of these proofs.
@@ -134,3 +158,51 @@ def Laws.tables_ll1_at(fuel, grammar, start, x, ok):
 
 def Laws.seeds_one_at(fuel, grammar, start, x, q1, q2, tok, ok, neq, l1, l2, a1, a2):
   ProofLl1AtTables.seeds_one_at(fuel, grammar, start, x, q1, q2, tok, ok, neq, l1, l2, a1, a2)
+
+def Laws.steps_every_parse_step(fuel, grammar, start, input, steps, set, got):
+  ProofView.steps_every_parse_step(fuel, grammar, start, input, steps, set, got)
+
+def Laws.lazy_every_parse_step(fuel, grammar, start, input, set, got):
+  ProofLazy.lazy_every_parse_step(fuel, grammar, start, input, set, got)
+
+def Laws.lazy_answers(grammar, start, input):
+  ProofLazy.lazy_answers(grammar, start, input)
+
+def Laws.lazy_saves_work(fuelPlain, fuelOther, pr, grammar, start, input, plain, other, gotPlain, gotOther):
+  ProofLazy.lazy_saves_work(fuelPlain, fuelOther, pr, grammar, start, input, plain, other, gotPlain, gotOther)
+
+def Laws.covers_chain(g, start, f1, s1, f2, s2, c1, c2, cov1, cov2):
+  ProofCover.covers_chain(g, start, f1, s1, f2, s2, c1, c2, cov1, cov2)
+
+def Laws.cover_every_parse_step(g, start, f, startF, chain, input, set, cover, every):
+  ProofCover.cover_every_parse_step(g, start, f, startF, chain, input, set, cover, every)
+
+def Laws.lazy_cover_every_parse_step(fuel, g, start, f, startF, chain, input, set, cover, got):
+  ProofCover.lazy_cover_every_parse_step(fuel, g, start, f, startF, chain, input, set, cover, got)
+
+def Laws.inline_covers(g, start, p, y, gamma, dead, hp, nx, ndx, ndy):
+  ProofInline.inline_covers(g, start, p, y, gamma, dead, hp, nx, ndx, ndy)
+
+def Laws.inline_is(g, p, y, gamma, dead, hp):
+  ProofInline.inline_is(g, p, y, gamma, dead, hp)
+
+def Laws.abstract_covers(g, start, x, p0, rest, a0, n, dead, hs, hal):
+  ProofAbstract.abstract_covers(g, start, x, p0, rest, a0, n, dead, hs, hal)
+
+def Laws.abstract_is(g, x, p0, rest, a, n, dead):
+  ProofAbstract.abstract_is(g, x, p0, rest, a, n, dead)
+
+def Laws.factor_covers(prims, g, start, ok):
+  ProofFactor.factor_covers(prims, g, start, ok)
+
+def Laws.oracle_with(fuel, grammar, source, gmarks, rmarks, start, input, set, got):
+  ProofOracle.oracle_with(fuel, grammar, source, gmarks, rmarks, start, input, set, got)
+
+def Laws.extent_with(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set3, got):
+  ProofExtent.extent_with(fuel, grammar, source, gmarks, rmarks, emarks, start, input, set3, got)
+
+def Laws.group_covers(g, start, x, p0, rest, b, dead, hs):
+  ProofGroup.group_covers(g, start, x, p0, rest, b, dead, hs)
+
+def Laws.loop_covers(g, start, x, pb, pr, l, dead, ok):
+  ProofLoop.loop_covers(g, start, x, pb, pr, l, dead, ok)

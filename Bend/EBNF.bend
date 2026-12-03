@@ -11,14 +11,14 @@ import ./CORE.bend as Core
 # and [ ], { }, < > add a shape nonterminal H (and < > a tail K) with fixed productions:
 #
 #     ( τ1 | … | τn )   G = τ1 | … | τn
-#     [ … ]             H = ε | G!
-#     { … }             H = ε | H G!                   (towards Swift)
-#                       H = ε | G! H                   (towards LL(1))
-#     < … >             H = G⁰ | K,  K = G! | K G!     (towards Swift)
-#                       H = G⁰ | G! K,  K = ε | G! K   (towards LL(1))
+#     [ … ]             H = ε | G¹
+#     { … }             H = ε | H G¹                   (towards Swift)
+#                       H = ε | G¹ H                   (towards LL(1))
+#     < … >             H = G⁰ | K,  K = G¹ | K G¹     (towards Swift)
+#                       H = G⁰ | G¹ K,  K = ε | G¹ K   (towards LL(1))
 #     ε                 E = ε, one E for the grammar
 #
-# G! must read something, G⁰ nothing (Core.Need): the pick of a [ ] reads something, every
+# G¹ must read something, G⁰ nothing (Core.Need): the pick of a [ ] reads something, every
 # round of a loop does, and a < > over nothing has its one empty round. A loop's body is a
 # group, as Swift Apus builds it: { τ } and { ( τ ) } mean the same. Towards Swift, loops are
 # left-recursive, so the steps are Swift's (each round chained from the loop's start);

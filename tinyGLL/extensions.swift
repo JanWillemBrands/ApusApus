@@ -55,9 +55,15 @@ nonisolated extension ParsePosition: Comparable, CustomStringConvertible {
     var description: String { "\(slot).\(index)" }
 }
 
+nonisolated extension ReturnEdge: Comparable, CustomStringConvertible {
+    static func < (lhs: ReturnEdge, rhs: ReturnEdge) -> Bool {
+        lhs.description < rhs.description
+    }
+    var description: String { "\(slot).\(index)" }
+}
+
 nonisolated extension ParseCluster: CustomStringConvertible {
-    // The cluster's (X, k) identity lives in its crf key, so only the contents print here.
-    var description: String { "returns \(returns.sorted()) pops \(pops.sorted())" }
+    var description: String { "\(definition).\(start) returns \(returns.sorted()) pops \(Set(pops.map(\.end)).sorted())" }
 }
 
 nonisolated extension BinarySpan: Comparable, CustomStringConvertible {

@@ -54,7 +54,7 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `CORE.bend` | L0: productions over terminals and nonterminals, trees of leaves and nodes, `reads`, steps, the exact set |
 | `EBNF.bend` | L1: what an EBNF grammar means, as its translation to the core (towards Swift, and towards LL(1)), and the map from core steps to Swift's slots |
 | `EBNF_EX.bend` | The translation on examples: core trees read the input, and their steps, mapped to Swift's slots, are the expected steps, written out |
-| `GLL.bend` | The GLL engine on the core (not trusted); return edges are added without a duplicate check (Afroozeh). It takes a predictor: none, or a set of allowed next tokens per production (Scott's predict sets) |
+| `GLL.bend` | The GLL engine on the core (not trusted); return edges are added without a duplicate check (Afroozeh), which holds on the BNF core only: an engine with native EBNF loops (tail-call rounds) or inline steps, like tinyGLL and its lazy CNP, offers the same edge twice and needs the check (LazyCNP.md). It takes a predictor: none, or a set of allowed next tokens per production (Scott's predict sets) |
 | `CHECK.bend` | The closedness check on the engine's final state (for the descriptors a predictor admits), and the checked parser `checkedSteps` |
 | `PROOF_GLL.bend` | Proof that the checked parser misses no step of any parse tree: `gll_every_parse_step` |
 | `GLL_EX.bend` | The engine on the examples' translations, against the expected checked and exact sets, written out |
@@ -81,7 +81,7 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `PROOF_BASICS.bend` | Small facts about Bool, Nat and lists shared by the core's proofs |
 | `GUARD.bend` | Phase 1 on the core: what lookahead, @left and @right mean, step by step (a tree is admissible when each of its steps keeps the rules it decides), the rules as written moved onto core productions, and phase 1's three-valued verdict on a step; "does q derive w" is judged by the closure of `CLOSURE.bend` |
 | `PREFER.bend` | Phase 2 on the core: what @prefer and @avoid mean, step by step (a completed step is beaten when a higher-ranked production of its nonterminal has a rival over the same tokens whose steps keep their rules), the marks as written moved onto core productions, phase 2's verdict on a step, and the rule `noPreferenceCycle` (an outranking production lies on no cycle that reads no input; nullable sets from `SETS.bend`) |
-| `ORACLE.bend` | The oracle: the exact set, filtered by both verdicts at once; any Unknown means no answer. A chosen tree is one whose steps all keep their rules and complete no beaten node |
+| `ORACLE.bend` | The oracle: the exact set, filtered by both verdicts at once; any Unknown means no answer. A chosen tree is one whose steps all keep their rules and complete no beaten node. `oracleWith` takes its steps from a `Source`: the exact parser on G, or on a factoring of G (`Factored`), carried back |
 | `CLOSURE.bend` | "Does q derive w" without sub-parses: segments of w grown Earley-style with every step allowed, each with a forest (not trusted), until they are closed, and the check that they are |
 | `PROOF_CLOSURE.bend` | The closure decides derivation: a closed set without q's whole segment leaves no forest (`walk`), the growth ends closed (`closure_closed`), and a completing segment's forest reads w (`closure_found`) |
 | `PROOF_DECIDE.bend` | The questions phase 1 asks are answered soundly: Yes only with a checked forest, No only when the closed segments do not complete q |
@@ -90,17 +90,17 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `PROOF_RIVAL.bend` | A rival completes its segment in a closed set (`walk`), so a closed set without it leaves no rival |
 | `PROOF_RIVAL_GROW.bend` | The rival closure answers: when phase 1 decides every step within bounds (`decided`), with fuel 1 + the size of the descriptor universe the segments grown from m at i are closed and have m's start (`rival_closed`); segment keys are counted as descriptors |
 | `PROOF_RIVAL_SOUND.bend` | The rival's certificate is sound: every grown segment's forest reads its prefix of items and has only steps phase 1 answers Yes (`grow_ok`), so a segment that completes m passes `certWith`; with `rival_closed`, phase 2's rival verdict is never Unknown when phase 1 decides (`rival_decided`) |
-| `PROOF_LIVE.bend` | Dropping dead wood keeps exactly the chosen trees: a step is dropped only when no tree found so far covers it and its closed witness search finds no tree inside the oracle's set (`live_embeds`) |
+| `PROOF_LIVE.bend` | Dropping dead wood keeps exactly the chosen trees: a step is dropped only when no tree found so far covers it and its closed witness search finds no tree inside the oracle's set (`live_embeds`), from any source (`live_with`) |
 | `PROOF_WINSIDE.bend` | The witness search stays inside its steps: every forest and every tree it or the cover loop hands out uses only the given steps (`witness_in`, `cover_in`) |
 | `PROOF_ORACLE_ANSWERS.bend` | The oracle answers: with fuel 1 + twice the size of the descriptor universe, the exact set lies within bounds and no verdict on it is Unknown (`oracle_answers`) |
 | `PROOF_EXTENT_ANSWERS.bend` | The chosen set and the selecting oracle answer with that fuel (`chosen_answers`, `extent_answers`) |
 | `PROOF_VERDICT.bend` | The verdicts are decided: with fuel 1 + the size of the descriptor universe, phase 1 answers every step Yes or No (`phase1_decides`), and phase 2 every step within bounds (`phase2_decides`) |
 | `PROOF_PREFER.bend` | Phase 2's verdict is right: a step answered Yes is not beaten, one answered No is (its certificate is a rival) |
-| `PROOF_ORACLE.bend` | Proof that the oracle's set is exactly the steps of the chosen parse trees: `oracle_exact` |
+| `PROOF_ORACLE.bend` | Proof that the oracle's set is exactly the steps of the chosen parse trees: `oracle_exact`; from any source, since the proof needs of its set only that it holds every step of every parse tree of G (`source_all`), and the verdicts depend on G, the marks and the input, not on the set: `oracle_with` |
 | `ORACLE_EX.bend` | The oracle on @left, @right, @prefer and @avoid; the rule on cyclic and acyclic grammars, and the cycle `A = @prefer A \| a`, where nothing is chosen; phase 2 with rivals that are admissible only through a later production, or never |
 | `PROOF_RULE.bend` | On a grammar without a preference cycle no rival comes back to its own choice: `no_self_rival` |
-| `EXTENT.bend` | Phase 3 on the core: what @longest and @shortest mean, step by step (a step is out when it stands on a reading of its production that another reading to the same end beats on the marked items; readings may be stitched from steps of chosen trees), the marks as written moved onto core items, the chosen set (the oracle's set without dead wood: one pass keeps the trees it finds, searches only for steps none of them covers, and drops a step only when its search is closed, `liveFrom`) handed out only with witness trees inside it, and the selecting oracle (exact, no Unknown) |
-| `PROOF_EXTENT.bend` | Proof that the chosen set is exact (every step lies on a chosen tree) and that the selecting oracle's set is exactly the steps of the selected trees: `extent_exact` |
+| `EXTENT.bend` | Phase 3 on the core: what @longest and @shortest mean, step by step (a step is out when it stands on a reading of its production that another reading to the same end beats on the marked items; readings may be stitched from steps of chosen trees), the marks as written moved onto core items, the chosen set (the oracle's set without dead wood: one pass keeps the trees it finds, searches only for steps none of them covers, and drops a step only when its search is closed, `liveFrom`) handed out only with witness trees inside it, and the selecting oracle (exact, no Unknown); `chosenWith` and `selectedWith` take a `Source` |
+| `PROOF_EXTENT.bend` | Proof that the chosen set is exact (every step lies on a chosen tree) and that the selecting oracle's set is exactly the steps of the selected trees: `extent_exact`, and from any source `extent_with` |
 | `EXTENT_EX.bend` | The selecting oracle on @longest and @shortest, on an item and on a nonterminal |
 | `LL1.bend` | LL(1) on the core: nullable, FIRST and FOLLOW read from trees, what a production predicts, LL(1) at a nonterminal and everywhere; LL(1) of a grammar as written is LL(1) of its translation towards LL(1) |
 | `PROOF_LL1.bend` | An LL(1) grammar is unambiguous (`ll1_unambiguous`), and LL(1) at one nonterminal decides it (`ll1_at`) |
@@ -111,6 +111,19 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `PREDICT.bend` | The predicting parser `predictedSteps`: predict sets from the checked tables, the engine run with them, the final state checked closed for what prediction admits; the LL(1) parser `ll1Steps`: tables that pass the LL(1) check, and a final state also supported |
 | `PROOF_PREDICT.bend` | Prediction admits every node of every parse tree, so the predicting parser misses nothing: `predict_every_parse_step` |
 | `PREDICT_EX.bend` | The predicting parser on examples, including a production predicted only by FOLLOW; the LL(1) parser's set is exactly the tree's steps where the plain parser has dead wood, and a grammar that is not LL(1) gets no answer |
+| `VIEW.bend` | A GLL state is a view of its steps: descriptors, clusters, return edges and pops read off a set of steps (clusters grown, not trusted), and the step check `checkedSteps` / `checkWith`: the view passes the closedness check |
+| `PROOF_VIEW.bend` | A set of steps that passes the step check, however computed, misses no step of any parse tree: `steps_every_parse_step` (PROOF_GLL's walk on the view) |
+| `LAZY.bend` | The lazy parser (LazyCNP.md): GLL with prediction, each descriptor run in place while the grammar is deterministic (tokens without descriptors, single-production calls without cluster or return edge), the open calls turned into clusters at a split; not trusted: `lazySteps` hands out its steps when they pass the step check, else the predicting parser's |
+| `PROOF_LAZY.bend` | The lazy parser misses nothing, always answers, and saves work: `lazy_every_parse_step`, `lazy_answers` (from the step check with closed tables, and from the predicting parser's laws), `lazy_saves_work` (PROOF_SUPPORT's proof with the lazy parser's run) |
+| `LAZY_EX.bend` | The step check accepts the plain engine's steps and refuses them with one missing; on eight grammars the lazy parser hands out the predicting engine's steps without falling back; on an LL(1) list of 8 tokens 1 descriptor and 1 cluster against 27 and 10; the lazy parser's state is supported and within the plain engine's |
+| `COVER.bend` | Covers (Gray and Harrison, JACM 1972; Nijholt, LNCS 93, 1980; LazyCNP.md, section 9 item 9), stated on parse steps: a grammar F covers G when every parse tree of G has one of F whose steps, carried back by a map, include its steps. The map (`StepMap`: rules Same, AtStart, Through, Joined, Rooted, RootedHead) and `lift`; the primitives as grammar functions with their maps: `inline` (a leading nonterminal), `abstract` (left factoring, a new nonterminal), `group` (X = B, B = the alternates) and `loop` (X = B \| X R as X = B L, L = R L \| ε; a round's steps find the start of its X through the roots, `rootsAfter`); `leftLoop` is group, abstract on the leading X, and loop. A removed production keeps its place with a dead left side. A factoring as data (`Prim`, `grammarOf`, `chainOf`) and its checks (`okPrims`) |
+| `PROOF_COVER.bend` | The map is monotone (the roots too); covers compose and carry every parse step back, also from the step check and the lazy parser: `covers_chain`, `cover_every_parse_step`, `lazy_cover_every_parse_step` |
+| `PROOF_INLINE.bend` | Inline is a cover (`inline_covers`): each node of p, X = Y γ, with its first child a node of Y's production q, maps to one node of the new production \|G\| + q; the mapped tree reads the same input in F, and its steps carried back by the inline's rules include the G tree's steps; `inline_is`: `inline` returns that grammar and map |
+| `PROOF_ABSTRACT.bend` | Abstract is a cover (`abstract_covers`): a node of one of the abstracted productions maps to a node of X = α N whose last child, a node of N, holds the children after α; its steps over α stand for the same steps (Same), N's for the steps after α, started where X's node starts (Joined, found through the step of α's last item); `abstract_is`: `abstract` returns that grammar and map. Neither N nor dead need be fresh |
+| `PROOF_GROUP.bend` | Group is a cover (`group_covers`): it is abstract with nothing shared, so trees map as there (`mapA`, a = 0) and B's steps stand for the same steps (Same) |
+| `PROOF_LOOP.bend` | Loop is a cover (`loop_covers`): a tree maps by its spine, the rounds still to come passed down (`mapL`), so every round's L node is a subtree of the one F tree; the image reads the same input (`reads_L`), and every step comes back (`steps_L`): those of X = X R from their round's L step through a root, found with fuel up to where the round starts since every round reads a token |
+| `PROOF_FACTOR.bend` | A factoring whose primitives are admitted is a cover: each primitive from its check, composed by `covers_chain` (`factor_covers`) |
+| `COVER_EX.bend` | Each primitive, a chain inline-inline-abstract (M2), two identical readings merged (M4), and left recursion as a loop (ambiguous, empty base, two rounds, indirect through inline): the exact steps of G are among the exact steps of F carried back. The oracles through a loop: @left, @right, >!>, @prefer, @avoid, @longest, @shortest, alone and together, choose and select the same as on G; and through M2 and through left recursion as a `Source` |
 | `SUPPORT.bend` | Support: the facts of an engine state, the engine's rules on facts (with its predictor), the facts reached from the root, and `supported` (every fact of the state is reached) |
 | `SUPPORT_EX.bend` | Support on examples: plain and predicting runs are supported, and the predicting run's facts lie inside the plain run |
 | `PROOF_HOLD.bend` | Goals for the facts reached: in a closed plain state, or on a parse tree (a Bool search over the tree's steps); lists of facts |
@@ -183,14 +196,14 @@ alternatives, as written. `[ ]`, `{ }` and `< >` add a fresh *shape* nonterminal
 productions around G:
 
     ( τ1 | … | τn )   →  G = τ1 | … | τn
-    [ … ]             →  H = ε | G!
-    { … }             →  H = ε | H G!                   (towards Swift)
-                         H = ε | G! H                   (towards LL(1))
-    < … >             →  H = G⁰ | K,  K = G! | K G!     (towards Swift)
-                         H = G⁰ | G! K,  K = ε | G! K   (towards LL(1))
+    [ … ]             →  H = ε | G¹
+    { … }             →  H = ε | H G¹                   (towards Swift)
+                         H = ε | G¹ H                   (towards LL(1))
+    < … >             →  H = G⁰ | K,  K = G¹ | K G¹     (towards Swift)
+                         H = G⁰ | G¹ K,  K = ε | G¹ K   (towards LL(1))
     ε (an item)       →  E = ε, one E for the grammar
 
-`G!` is an occurrence that must read something, `G⁰` one that must read nothing. A loop's body
+`G¹` is an occurrence that must read something, `G⁰` one that must read nothing. A loop's body
 is a group, as Swift Apus builds it: `{ τ }` and `{ ( τ ) }` mean the same.
 
 **The translation is the meaning.** An EBNF grammar has no trees of its own: its parse trees
@@ -206,7 +219,7 @@ productions are generated: never ranked, marked or guarded. So the ε production
 
 **Nullable bodies.** When a bracket's body can read nothing, `[ τ ]` over nothing is only the
 skip (a pick must read something), and the rounds of a loop all read something, except the one
-round of `< τ >` over nothing. These are the needs of the generated occurrences (`G!`, `G⁰`),
+round of `< τ >` over nothing. These are the needs of the generated occurrences (`G¹`, `G⁰`),
 checked by `reads` like any other part of a tree.
 
 **Two translations of loops.** No L0 definition or proof depends on the direction of a loop;

@@ -176,7 +176,7 @@ nonisolated final class DerivationBuilder {
                 bracket.children = rounds
                 return [bracket]
             }
-        case .ALT, .END:
+        case .ALT, .END, .FORK, .DONE:
             return [[]]
         }
     }
@@ -218,10 +218,10 @@ nonisolated final class DerivationBuilder {
     /// Where can `symbol` end, given that it starts at `from`?
     ///
     /// Which field of the span carries "starts at" depends on how the yield was recorded:
-    ///   - terminals and ε are keyed by the pivot `k` (addYield(..., k: cI, ...) in parseInput)
-    ///   - an RHS nonterminal reference is also keyed by `k` (addYield(..., k: cU, ...) in rtn)
+    ///   - terminals and ε are keyed by the pivot `k` (addYield(..., k: cI, ...) in parseDescriptors)
+    ///   - an RHS nonterminal reference is also keyed by `k`, where the call started (resume)
     ///   - a LHS definition's own span is keyed by `i`, since its pivot equals its left extent
-    ///   - a bracket is keyed by `k`, one yield per pick or round (resume in Engine.swift)
+    ///   - a bracket is keyed by `k`, one yield per pick or round (resume in Parser.swift)
     private func endPositions(_ symbol: GrammarNode, from: Int) -> Set<Int> {
         let yields = parser.yields
         guard yields.indices.contains(symbol.number) else { return [] }
@@ -264,7 +264,7 @@ nonisolated final class DerivationBuilder {
             }
             result = ends
 
-        case .ALT, .END:
+        case .ALT, .END, .FORK, .DONE:
             result = []
         }
 
@@ -276,6 +276,19 @@ nonisolated final class DerivationBuilder {
 // MARK: - Readback
 
 nonisolated extension GrammarNode {
+    /// How a derivation shows a node: a bracket by its kind, `{…}`, and a round or pick of it —
+    /// a node of the bracket's body — as `(…)`; anything else by its name.
+    var displayName: String {
+        switch kind {
+        case .DO:  return "(…)"
+        case .OPT: return "[…]"
+        case .KLN: return "{…}"
+        case .POS: return "<…>"
+        case .N where name == "(": return "(…)"
+        default:   return String(name)
+        }
+    }
+
     /// `S = aS | ε` — the production a LHS nonterminal defines, reassembled from the
     /// seq/alt links for display in the inspector.
     var production: String {
@@ -291,10 +304,15 @@ nonisolated extension GrammarNode {
             var body = ""
             var node = a.seq
             while let n = node, n.kind != .END {
-                if let closer = n.kind.closer, let inner = n.alt {
-                    body += "\(n.name)\(inner.alternatesText)\(closer)"
-                } else {
-                    body.append(n.name)
+                // Only a bracket's body is written inline; a call's `alt` is its definition,
+                // which may be this one (S = a S), so it is named, never expanded.
+                let inner = n.kind.isBracket ? n.alt?.alternatesText ?? "" : ""
+                switch n.kind {
+                case .DO:  body += "(\(inner))"
+                case .OPT: body += "[\(inner)]"
+                case .KLN: body += "{\(inner)}"
+                case .POS: body += "<\(inner)>"
+                default:   body.append(n.name)
                 }
                 node = n.seq
             }

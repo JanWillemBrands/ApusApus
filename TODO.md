@@ -67,3 +67,5 @@
    ```
    Require a normalized structural difference before investigating a `no-normalized-difference`
    result.
+
+100. add a .gitignore file

@@ -3,6 +3,7 @@ import ./CORE.bend as Core
 import ./EXACT.bend as Exact
 import ./GUARD.bend as Guard
 import ./PREFER.bend as Prefer
+import ./COVER.bend as C
 
 # THE ORACLE (phases 1 and 2): the exact set, filtered a step at a time. A step is kept when
 # it keeps the rules it decides (phase 1, GUARD.bend) and completes no beaten node (phase 2,
@@ -84,3 +85,41 @@ def oracleFrom(found: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Co
 def oracleSteps(fuel: Nat, +grammar: +List<Core.Production>, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
   +f = fuel
   oracleFrom(Exact.exactSteps(f, grammar, start, input), f, grammar, gmarks, rmarks, start, input)
+
+
+# ======== THROUGH A FACTORING ========
+#
+# Where the steps the oracle filters come from: the exact parser on the grammar as written, or
+# the exact parser on a grammar factored from it (COVER.bend), its steps carried back. Carried
+# back, the set may hold steps no parse tree of G uses; the filter and the dead wood pass (not
+# the set) decide what is chosen, so the answer is the same (PROOF_ORACLE.bend, `oracle_with`).
+
+type Source is Data:
+  Exact{}
+  Factored{prims: +List<C.Prim>}
+
+def liftSome(+chain: +List<C.StepMap>, m: Maybe<&2, +List<Core.Bsr>>) -> Maybe<&2, +List<Core.Bsr>>:
+  match m:
+    case Some{+s}:
+      Some{C.liftChain(chain, s)}
+    case None{}:
+      None{}
+
+def factoredSteps(ok: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +prims: +List<C.Prim>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+  match ok:
+    case True{}:
+      liftSome(C.chainOf(prims, grammar), Exact.exactSteps(fuel, C.grammarOf(prims, grammar), start, input))
+    case False{}:
+      None{}
+
+def sourceSteps(+fuel: Nat, +grammar: +List<Core.Production>, source: Source, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+  match source:
+    case Exact{}:
+      Exact.exactSteps(fuel, grammar, start, input)
+    case Factored{+prims}:
+      factoredSteps(C.okPrims(prims, grammar), fuel, grammar, prims, start, input)
+
+# THE ORACLE ON A SOURCE. With Exact{} it is `oracleSteps`.
+def oracleWith(fuel: Nat, +grammar: +List<Core.Production>, +source: Source, +gmarks: +List<Guard.GuardMark>, +rmarks: +List<Prefer.RankMark>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+  +f = fuel
+  oracleFrom(sourceSteps(f, grammar, source, start, input), f, grammar, gmarks, rmarks, start, input)
