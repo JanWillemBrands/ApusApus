@@ -652,6 +652,16 @@ def firsts_of_ok(acc, x, T, h):
       add_if_all(Nat.is_eq(y, x), u, T.firstsOf(x, rest), T, Lemma.and_true_left(Sets.natIn(u, T), firstsOk(rest, T), h),
         firsts_of_ok(rest, x, T, Lemma.and_true_right_side(Sets.natIn(u, T), firstsOk(rest, T), h)))
 
+# An occurrence that must read nothing begins with no token.
+def by_need_all(need: Core.Need, +ts: +List<Nat>, +T: +List<Nat>, +h: {Sets.allNatIn(ts, T) == True{} : Bool}) -> {Sets.allNatIn(T.firstsByNeed(need, ts), T) == True{} : Bool}:
+  match need:
+    case Core.Nothing{}:
+      {==}
+    case Core.Anything{}:
+      h
+    case Core.Something{}:
+      h
+
 def foi_sym(s: Core.Sym, +rest: +List<Core.Sym>, +acc: +List<T.FirstFact>, +nulls: +List<Nat>, +T: +List<Nat>,
   +hi: {Sets.allNatIn(termsOf(s <> rest), T) == True{} : Bool}, +ha: {firstsOk(acc, T) == True{} : Bool},
   later: {Sets.allNatIn(termsOf(rest), T) == True{} : Bool} -> {Sets.allNatIn(T.firstOfItems(rest, acc, nulls), T) == True{} : Bool})
@@ -660,8 +670,8 @@ def foi_sym(s: Core.Sym, +rest: +List<Core.Sym>, +acc: +List<T.FirstFact>, +null
     case Core.Terminal{+k}:
       Lemma.and_true_intro(Sets.natIn(k, T), True{}, Lemma.and_true_left(Sets.natIn(k, T), Sets.allNatIn(termsOf(rest), T), hi), {==})
     case Core.Nonterminal{+y, +need}:
-      join_all(T.firstsOf(y, acc), T.natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, acc, nulls)), T,
-        firsts_of_ok(acc, y, T, ha), nats_if_all(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, acc, nulls), T, later(hi)))
+      join_all(T.firstsByNeed(need, T.firstsOf(y, acc)), T.natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, acc, nulls)), T,
+        by_need_all(need, T.firstsOf(y, acc), T, firsts_of_ok(acc, y, T, ha)), nats_if_all(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, acc, nulls), T, later(hi)))
 
 # What items begin with lies in T, when their terminals and the facts' tokens do.
 law foi_ok:

@@ -74,7 +74,7 @@ def same(+a: +List<Core.Bsr>, +b: +List<Core.Bsr>) -> Bool:
 def agrees(+g: +List<Core.Production>, +input: +List<Nat>) -> Bool:
   +pr = predictor(g)
   Bool.and(same(Lz.runSteps(Gll.parseWith(400n, pr, g, 0n, input)), Lz.runSteps(Lz.parseWith(400n, pr, g, 0n, input))),
-    isSome(Lz.checkedLazy(400n, g, 0n, input)))
+    isSome(Lz.lazySteps(400n, g, 0n, input)))
 
 law lazy_agrees:
   {Bool.and(agrees(list(), [1n, 1n, 1n, 1n, 1n, 1n, 1n, 1n]),
@@ -108,6 +108,21 @@ law list_work:
 def list_work():
   {==}
 
+# S = < ( d | ε ) > towards LL(1), on d d d. The body can read nothing, but the rounds must read
+# something: with need-aware FIRST (TABLES.bend, `firstsByNeed`) the loop's head no longer admits
+# H = G⁰ on d. The predicting engine makes 27 descriptors (30 without), the lazy parser 19 (13
+# before the frontier: a second path that reaches a stretch an earlier path ran fast now goes by
+# GLL, the price of the bound).
+def positiveLL() -> +List<Core.Production>:
+  E.coreOf(E.translate(X.positive(), False{}))
+
+law positive_work:
+  {Bool.and(counts(Gll.parseWith(400n, predictor(positiveLL()), positiveLL(), 0n, [4n, 4n, 4n]), 27n, 11n),
+    counts(Lz.parseWith(400n, predictor(positiveLL()), positiveLL(), 0n, [4n, 4n, 4n]), 19n, 10n)) == True{} : Bool}
+
+def positive_work():
+  {==}
+
 # ======== THE LAZY PARSER'S STATE IS SUPPORTED, AND WITHIN THE PLAIN ONE ========
 
 # The lazy parser's final state passes the support check (so `lazy_saves_work` speaks about it), and
@@ -130,4 +145,25 @@ law lazy_within_plain:
           within(E.coreOf(E.towardsSwift(X.closure())), [3n, 3n, 3n]))))) == True{} : Bool}
 
 def lazy_within_plain():
+  {==}
+
+# ======== THE BOUND WITHIN ONE PATH ========
+
+# S = A1 A1 . A1 = A2 A2 . … A7 = ε on the empty input: every call comes back to position 0
+# having read nothing. Without the empty stamp the lazy parser ran 2^(k+1) − 2 calls in place and
+# fell back to the predicting parser for k ≥ 3 at this fuel; with it, each level runs once.
+def chainRhs(+x: Nat) -> +List<Core.Sym>:
+  [n(1n+x), n(1n+x)]
+
+def chainFrom(k: Nat, +x: Nat) -> +List<Core.Production>:
+  match k:
+    case 0n:
+      [Core.Production{x, []}]
+    case 1n+(+m):
+      Core.Production{x, chainRhs(x)} <> chainFrom(m, 1n+x)
+
+law chain_no_fallback:
+  {isSome(Lz.lazySteps(200n, chainFrom(8n, 0n), 0n, [])) == True{} : Bool}
+
+def chain_no_fallback():
   {==}

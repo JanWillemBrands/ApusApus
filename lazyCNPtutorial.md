@@ -1,82 +1,14 @@
 # LazyCNP in tinyGLL
 
-<style>
-@media print {
-  @page { size: A4; margin: 15mm 17mm 16mm; }
-  body { font-size: 9.5pt; line-height: 1.28; }
-  h1 { font-size: 20pt; margin: 0 0 10pt; }
-  h2 { font-size: 13pt; margin: 12pt 0 5pt; break-after: avoid-page; }
-  p, li { orphans: 3; widows: 3; }
-  pre, table, blockquote { break-inside: avoid-page; }
-  pre { font-size: 8.25pt; line-height: 1.2; }
-  code { overflow-wrap: anywhere; }
-  pre code { overflow-wrap: normal; }
-  .print-page-break { break-before: page; page-break-before: always; }
-}
-</style>
-
 LazyCNP is a GLL-style parsing algorithm that behaves like recursive descent while the parse is deterministic and turns into full general parsing only when sharing or branching becomes necessary.
 
 That sentence contains the whole idea. The rest of this tutorial builds it one piece at a time.
 
 LazyCNP stands on earlier work. It is a variant of CNP, the clustered form of GLL parsing by Scott, Johnstone and van Binsbergen (*Derivation representation using binary subtree sets*, 2019), which builds on GLL itself (Scott and Johnstone, *GLL parsing*, 2010). The idea of running deterministic stretches as plain, cheap parsing and the general machinery only where the parse splits comes from GLR, in the Elkhound parser generator (McPeak and Necula, 2004). The grammar transformations are classic as well. LazyCNP.md, section 7, says what comes from where.
 
-We assume a grammar written as productions such as:
+We assume the CNP model: descriptors suspend paths; a cluster `(X, j)` shares every call of definition `X` at input position `j`; return edges represent waiting callers; and pops represent results already found. LazyCNP preserves those rules whenever a computation is shared. Its innovations concern how long a path can remain private before that machinery is needed.
 
-```
-S = A "!" .
-A = "a" A | "b" .
-```
-
-A **slot** is a position in a production, written with a dot:
-
-```
-A = "a" · A
-```
-
-Input positions are numbered between characters. For `aab!`, position 0 is before the first `a`, position 3 is before `!`, and position 4 is the end.
-
-## 1. The baseline: paths, descriptors, and clusters
-
-A recursive-descent parser has one current instruction, one call stack, and one input position. That works well when each decision has one answer. A general parser must keep several possible computations alive.
-
-GLL represents a suspended computation with a **descriptor**:
-
-```
-(slot, cluster, input position)
-```
-
-The slot says what to do next. The input position says where. The cluster represents the current nonterminal call and replaces the relevant part of an ordinary call stack.
-
-In tinyGLL, a cluster is identified by:
-
-```
-(nonterminal definition, start position)
-```
-
-Thus every attempt to parse `A` starting at position 0 belongs to the same cluster `(A, 0)`, even if several callers reach it.
-
-A cluster stores two kinds of links:
-
-- a **return edge** for each caller waiting for the result;
-- a **pop** for each result already found, consisting of an end position and a return port.
-
-When a new result appears, it is sent to all existing return edges. When a new return edge appears, all existing pops are sent to it. This symmetric rule is crucial: caller and result may arrive in either order.
-
-Consider:
-
-```
-S = A "x" | A "y" .
-A = "a" .
-```
-
-on input `ay`. Both alternatives call `A` at position 0. General CNP creates one cluster `(A, 0)`, attaches both return edges, parses `A` once, records the pop at position 1, and resumes both callers. The `"x"` path dies; the `"y"` path succeeds.
-
-This is the source of GLL's power: computations are shared, recursion terminates through memoization, and ambiguity is preserved. It also has a cost. Plain CNP creates a registered cluster at every call and normally starts alternatives with descriptors, even along a completely deterministic parse.
-
-<div class="print-page-break"></div>
-
-## 2. First improvement: predict before branching
+## 1. Predict before branching
 
 tinyGLL computes FIRST and FOLLOW information for every slot before parsing.
 
@@ -97,47 +29,34 @@ This test may retain a path that fails later, but it never removes a successful 
 For example:
 
 ```
-Value = "t" "r" "u" "e"
-      | "f" "a" "l" "s" "e" .
+S = a b | c d .
 ```
 
-With next input `t`, only the first alternative is viable. There is no reason to schedule both alternatives and discover the failure afterward.
+With next input `a`, only the first alternative is viable. There is no reason to schedule both alternatives and discover the failure afterward.
 
-Prediction removes dead work, but plain CNP still creates `(Value, j)`, registers it globally, creates its return edge, and schedules a descriptor. LazyCNP asks a stronger question:
+Prediction removes dead work, but plain CNP still creates `(S, j)`, registers it globally, creates its return edge, and schedules a descriptor. LazyCNP asks a stronger question:
 
 > If exactly one alternative fits, and nobody can share this call, why not run it immediately?
 
-## 3. Fast mode: an unregistered one-caller cluster
+## 2. Fast mode: an unregistered one-caller cluster
 
-Suppose the parser reaches a call of `Value` at position `j`, and prediction finds exactly one viable alternative. LazyCNP makes a cluster, but does **not** put it in the global cluster table. It stores only its one return edge, the **private edge**, and continues with the selected alternative in the current loop.
+Suppose the parser reaches a call of `A` at position `j`, and prediction finds exactly one viable alternative. LazyCNP makes a cluster, but does **not** put it in the global cluster table. It stores only its one return edge, the **private edge**, and continues with the selected alternative in the current loop.
 
-Conceptually:
-
-```
-ordinary CNP:
-    register (Value, j)
-    add caller edge
-    enqueue descriptor for the viable alternative
-    later dequeue it
-
-LazyCNP fast mode:
-    make private (Value, j) with its private edge = caller edge
-    jump directly to the viable alternative
-```
+Instead of registering `(A, j)`, adding its edge, enqueueing its alternative and later dequeueing it, LazyCNP makes a private `(A, j)` with the caller edge as its private edge and jumps directly to the alternative.
 
 When the private cluster finishes, it needs no pop table. No other computation can refer to it, so the result returns directly through its private edge, and the caller continues in place.
 
 For:
 
 ```
-S = A "!" .
-A = "a" A | "b" .
+S = A .
+A = a A | b .
 ```
 
-on `aab!`, lookahead chooses `"a" A` twice and then `"b"`. The execution resembles ordinary recursive descent:
+On input `aab`, lookahead chooses `a A` twice and then `b`. The execution resembles ordinary recursive descent:
 
 ```
-S(0) → A(0) → A(1) → A(2) → return → return → return → "!"
+S(0) → A(0) → A(1) → A(2) → return → return → return
 ```
 
 Yet the private clusters retain enough structure to become general GLL clusters if a split is discovered below them.
@@ -148,36 +67,25 @@ The invariant is:
 
 That invariant justifies direct calls and returns. Preserving it is the heart of LazyCNP.
 
-<div class="print-page-break"></div>
 
-## 4. A split promotes the open path
+## 3. A split promotes the open path
 
 A deterministic stretch may lead to a genuine choice:
 
 ```
-S = A "!" .
-A = "a" B .
-B = "x" | "x" "y" .
+S = a B .
+B = x | x y .
 ```
 
-On input `axy!`, both alternatives of `B` initially fit: one-character lookahead sees `x` for both. The parser must create two paths.
+On input `axy`, both alternatives of `B` initially fit: one-character lookahead sees `x` for both. The parser must create two paths.
 
-Before it does so, LazyCNP **registers the entire chain of open private clusters**: `B`, `A`, and any other unregistered callers up to the first already-registered cluster. Each private edge becomes an ordinary return edge. The clusters are inserted into the global table. Branches can now be represented by descriptors exactly as in CNP.
+Before it splits, LazyCNP registers `B` and any private callers above it, stopping at the first already-registered cluster. In this example, `S` is already registered, so only `B` is promoted. Its private edge becomes an ordinary return edge and `B` is inserted into the global table. Branches can now be represented by descriptors exactly as in CNP.
 
-Why promote the whole path rather than only `B`? One branch may return through `A` before the other. Later callers must be able to find both results. That requires `A` to record pops and share them, too.
-
-After promotion, nothing special remains about those clusters. The ordinary rules apply:
-
-1. A descriptor starts a path.
-2. A call finds or creates the cluster `(X, j)`.
-3. Its return edge is inserted once.
-4. Existing pops immediately resume the new edge.
-5. Viable alternatives are scheduled once.
-6. A return records its pop once and resumes every edge.
+Why promote private callers too in a deeper chain? One branch may return through a caller before another branch does. Later paths must be able to find both results, so every private caller above the split must be able to record and share its pops.
 
 A split inside a production is represented by a `FORK`. The current path may take one viable branch immediately; the others become descriptors in the same cluster. The promotion happens before those additional paths exist, so the private-cluster invariant is never broken.
 
-## 5. Calls that must use general mode
+## 4. When fast mode is unsafe
 
 Fast mode is allowed only if all of these conditions hold:
 
@@ -191,13 +99,13 @@ If a registered `(X, j)` exists, using it is essential: its callers and results 
 The open-call check handles left recursion:
 
 ```
-E = E "+" N | N .
-N = "n" .
+E = E p N | N .
+N = n .
 ```
 
 Trying `E` at position 0 leads back to `E` at position 0 before consuming input. Recursive descent would recurse forever. LazyCNP notices that `(E, 0)` is already open, promotes the path, and lets the descriptor/cluster machinery reach the fixed point.
 
-In practice this grammar never gets that far: factoring (section 6) first rewrites direct left recursion as a loop, the classic removal of left recursion kept as a cover, so `E` runs as `N` followed by rounds of `"+" N`, all in `E`'s cluster, and stays in fast mode. The open-call check remains for the cases the rewrite does not cover, such as indirect left recursion.
+In practice this grammar never gets that far: factoring (section 5) first rewrites direct left recursion as a loop, the classic removal of left recursion kept as a cover, so `E` runs as `N` followed by rounds of `p N`, all in `E`'s cluster, and stays in fast mode. The open-call check remains for cases the rewrite does not cover, such as indirect left recursion.
 
 Nullable calls need similar care. tinyGLL attaches a **need** to a call:
 
@@ -207,50 +115,282 @@ Nullable calls need similar care. tinyGLL attaches a **need** to a call:
 
 These needs make EBNF loops safe. A repeated body is called with “something,” preventing an empty body from producing infinitely many empty rounds. A return is resumed only if its consumed span satisfies the edge's need.
 
-<div class="print-page-break"></div>
 
-## 6. Factoring lets deterministic work stay deterministic
+## 5. Factoring lets deterministic work stay deterministic
 
 One-character prediction cannot distinguish alternatives with the same prefix:
 
 ```
-Command = "i" "f" Expr
-        | "i" "d" Expr .
+S = a b | a c .
 ```
 
-Without factoring, both alternatives fit on `i`, so the parser splits too early. tinyGLL therefore runs the engines on a **factored cover** of the grammar:
+Both alternatives fit when the next character is `a`, so the parser would split before reading anything. Ordinary left factoring first rewrites the grammar in the natural way:
 
 ```
-Command = "i" FORK(
-              "f" Expr
-            | "d" Expr
-          ) .
+S = a ( b | c ) .
 ```
 
-The shared `i` is consumed once. At the `FORK`, the next character selects one branch, so LazyCNP can remain in fast mode.
+As an algebraic rewrite, this says exactly what we want: read the common `a`, then choose between `b` and `c`. At that later choice the lookahead distinguishes the branches, so LazyCNP can remain on one path.
 
-The cover is built using two grammar-preserving ideas:
+The parentheses in that equation mean only “factor this suffix.” They cannot be copied literally into tinyGLL's execution grammar. A user-written `( b | c )` is an EBNF group, and tinyGLL implements such a group as a call. That call has a separate body, a separate cluster start, and yields for the group occurrence and its body.
 
-- **inline** a leading nonterminal when that exposes a shared prefix;
-- **abstract** shared beginnings into a common path ending in a `FORK`.
+Those yields would be false history. The grammar as written contains no group between `a` and `b` or `c`; its only relevant nodes are the nodes of the two original `S` alternatives. The cover must execute the delayed choice without creating any node that could appear as a new grammatical constituent.
 
-A `DONE(X)` marker records where an inlined nonterminal finishes, so the parser can still produce the yields of the grammar as written. Every factored node carries its original nodes. Factoring is therefore an execution optimization, not a change to the user's grammar or resulting derivations. Both steps are textbook grammar transformations, left factoring and the substitution of leading nonterminals; keeping the original trees through such transformations is the classic notion of a grammar *cover* (Gray and Harrison, 1972; Nijholt, 1980). LazyCNP.md, section 7, gives the references.
+There is a second, less visible problem with using a call. BSR spans carry the left extent of the production being parsed. On input `ab`, the original `b` belongs to an `S` production that started at position 0, so its span has left extent 0. If `( b | c )` were called after reading `a`, its body would start at position 1, and executing `b` there would give it left extent 1. Merely redirecting that yield to the old `b` node would therefore record the wrong span for the original `S` production.
 
-EBNF brackets are also expressed in the cover with calls and forks. Schematically:
+The execution graph instead needs a control-only branch point. It must choose a suffix while keeping the current cluster—and hence the start position of `S`—unchanged. That node is `FORK`:
 
 ```
-[ G ]   → FORK(G¹ | skip)
-{ G }   → FORK(G¹ then loop | skip)
-< G >   → FORK(G⁰ | G¹ then loop)
+S = a FORK( b | c ) .
 ```
 
-Here `G¹` means “G must consume something” and `G⁰` means “G must consume nothing.” The engine consequently needs only terminals, empty steps, calls, `FORK`, `DONE`, and definition ends.
+`FORK` has three precise properties:
+
+1. It is **yield-silent**. Reaching or choosing at a `FORK` never inserts a BSR yield, so there is no “fork group” in the result.
+2. It is **call-silent**. Its branches execute in the current cluster. For `S`, the cluster start remains the start of `S`, so the branch nodes produce spans with the extents required by the original `S` alternatives.
+3. It is **path-producing**. Prediction selects the fitting branches; one can continue in place, while any additional fitting branches become descriptors in that same cluster. It therefore preserves ambiguity without introducing a nonterminal.
+
+The `FORK` itself preserves no grammar node because it represents none. It only routes execution. The nodes reached through it are responsible for the yields.
+
+### Why this is a cover
+
+The parser must not merely recognize the same strings. It must report a derivation in terms of the grammar the user wrote. In the original graph there are two different `a` nodes:
+
+```
+S = a₁ b | a₂ c .
+```
+
+After factoring there is only one physical `a` node. If the new graph forgot where it came from, the parser could recognize the input but could not reconstruct which nodes of the written grammar had yielded.
+
+Every node in the factored graph therefore carries a list called `origins`: references to the nodes in the grammar as written that it represents. In this example:
+
+```
+factored a  → origins { a₁, a₂ }
+factored b  → origins { original b }
+factored c  → origins { original c }
+```
+
+When an executable terminal matches, the parser does not store the yield under that factored node. It stores the same BSR span under every node in the factored node's `origins`. Thus the shared `a` supplies a possible yield to both `a₁` and `a₂`; the `b` branch supplies one to the original `b`, and the `c` branch supplies one to the original `c`.
+
+For input `ab`, execution stays in the `S` cluster throughout:
+
+```
+factored a matches [0,1)  → yield on original a₁ and a₂
+FORK chooses b            → no yield
+factored b matches [1,2)  → yield on original b, with S's left extent 0
+end of S                   → completion yield on original S
+```
+
+The extra yield on `a₂` cannot by itself create the second alternative: that alternative also needs a compatible yield for `c`, which this path never produces. The derivation builder then walks the original grammar graph—not the factored graph—and tiles each original alternative from these yields. `FORK` is neither visited nor emitted. The result is the original derivation `S = a b`.
+
+This relationship is why the transformed grammar is called a **cover**. Its control graph may share prefixes and insert routing nodes, but every yield-producing action maps back to nodes of the grammar as written. `origins` performs that mapping, `FORK` changes control flow without producing a yield, and keeping its branches in the caller's cluster preserves the original span coordinates. Successful work in the cover can therefore be projected onto the original yields and derivations.
+
+### Inlining needs an end marker
+
+Factoring sometimes has to expose a common prefix hidden behind leading nonterminals. For example:
+
+```
+S = A d | B e .
+A = a b .
+B = a c .
+```
+
+Substituting the leading calls reveals the useful grammar:
+
+```
+S = a b d | a c e .
+  = a ( b d | c e ) .
+```
+
+But plain substitution has erased the points where `A` and `B` returned. Those returns belong in the original derivation. The cover retains them explicitly:
+
+```
+S = a FORK(
+        b DONE(A) d
+      | c DONE(B) e
+    ) .
+```
+
+`DONE(A)` records the completion and call-occurrence yields that an actual return from `A` would have produced; `DONE(B)` does the same for `B`. These markers consume no input. Together with `origins`, they let the optimized graph execute the inlined paths while producing the same yields as the original calls.
+
+The cover is therefore built in two understandable steps:
+
+1. **Inline** a leading nonterminal when doing so exposes a useful common prefix, leaving `DONE` where that call originally ended.
+2. **Abstract** equal beginnings into one shared path, leaving a `FORK` where the paths diverge.
+
+Inlining and left factoring are standard grammar transformations. Attaching `origins` and `DONE` turns them into a cover that preserves the user's derivations (Gray and Harrison, 1972; Nijholt, 1980). `LazyCNP.md`, section 7, gives the references.
+
+### Removing left recursion, then covering the original grammar
+
+Consider the conventional left-recursive expression grammar:
+
+```
+E = E p N | N .
+N = n .
+```
+
+The first alternative calls `E` again without consuming input. The standard BNF-to-BNF transformation introduces a fresh definition `R` for the remaining rounds:
+
+```
+E = N R .
+R = p N R | ε .
+```
+
+This recognizes the same strings. It starts with the base `N`, then performs zero or more `p N` rounds. It also removes the left-recursive call, so a deterministic input can run forward.
+
+But it does not preserve the original derivation. For `n p n`, the written grammar derives:
+
+```
+E ⇒ E p N ⇒ N p N
+```
+
+The rewritten grammar derives `E ⇒ N R`; it contains a new `R` node and no inner `E`. That is fine for language recognition, but not for tinyGLL's yields: the parser must still record the completion of the inner `E` and the occurrence of the leading `E` in `E = E p N`.
+
+The cover therefore keeps the shape of the standard transformation but replaces the helper definition with control nodes inside `E`:
+
+```
+E = N LOOP .
+
+LOOP:
+    FORK(
+        END(E)
+      | DONE(E-leading-call) p N → LOOP
+    )
+```
+
+Read this in two stages. After the base `N`, the `FORK` chooses either to finish `E`, or to perform another left-recursive round. The round consumes `p N` and then returns to the same choice.
+
+The `DONE` comes before `p N` because that is exactly where the inner `E` ended in the original derivation. If the base `N` read `[0,1)`, then `DONE` records both:
+
+- completion of the inner definition `E` over `[0,1)`;
+- completion of the leading `E` occurrence in `E = E p N` over `[0,1)`.
+
+After `p N` extends the input position, another round's `DONE` records the next, larger inner `E`. On `n p n p n`, the successive round boundaries record original `E` spans `[0,1)` and `[0,3)`; choosing `END(E)` finally records `[0,5)`. Those are exactly the nested left extents needed to reconstruct:
+
+```
+E ⇒ E p N ⇒ E p N p N ⇒ N p N p N
+```
+
+`FORK` has the same role as in left factoring: it chooses between stopping and taking a round without producing a yield or entering a helper nonterminal. Both branches stay in the current `E` cluster, so every recorded span retains the start position of `E`.
+
+### What `LOOP` means
+
+`LOOP` is not another `GrammarNode` kind. It is a name in the explanation for the `FORK` node just shown. The arrow `→ LOOP` is a back edge to that same node:
+
+```
+                 ┌───────────────┐
+                 ↓               │
+LOOP: FORK( END(E) | DONE(E) p N ┘ )
+```
+
+The implementation creates one `FORK` object and points the end of the round back to it. The diagram may render that edge as `↺`. Calling it `LOOP` makes the cyclic control flow readable, but no `LOOP` node is executed, no cluster is created for it, and no yield can be assigned to it.
+
+This transformation is used only when there is a non-left-recursive base and each recursive round is known to consume input. When those conditions are not established, tinyGLL leaves the recursion in the grammar and the ordinary cluster machinery handles it.
+
+EBNF brackets are first understood as equivalent BNF grammars. Write `G¹` for a parse of `G` that must consume something, and `G⁰` for one that must consume nothing. With fresh helper definitions `O`, `R`, and `P`:
+
+```
+( G )  ≡ G
+[ G ]  ≡ O       O → G¹ | ε
+{ G }  ≡ R       R → G¹ R | ε
+< G >  ≡ P       P → G⁰ | G¹ R
+```
+
+These are canonical forms for nullable bodies. An optional or repeated round must consume, so it cannot add arbitrarily many empty rounds. The one-or-more form has two distinct cases: exactly one empty round, `G⁰`, or one or more consuming rounds, `G¹ R`—equivalently `G¹ { G¹ }`. This is why the parser distinguishes the needs *anything*, *nothing*, and *something*.
+
+The cover then implements those equivalent grammars with calls and `FORK` nodes:
+
+```
+( G )  → call G, then next
+[ G ]  → FORK(call G¹, then next | ε, then next)
+{ G }  → FORK(call G¹, then LOOP | ε, then next)
+LOOP:    FORK(call G¹, then LOOP | next)
+< G >  → FORK(call G⁰, then next | call G¹, then LOOP)
+```
+
+Here too, `LOOP` names a back edge to a `FORK`, not a node kind. Thus EBNF adds no special parsing operation. The engine still needs only terminals, empty steps, calls, `FORK`, `DONE`, and definition ends; the call's need filters which results may follow each edge.
+
+### The complete `GrammarNode` vocabulary
+
+It helps to separate the graph **as written** from the factored graph **used for execution**.
+
+The ordinary BNF graph uses five node kinds:
+
+- `T` is a terminal. It matches one input symbol and writes that span to its original terminal node or nodes.
+- `N` is a nonterminal definition or an occurrence that calls one. A call enters the definition; its return writes the occurrence yield and continues after the call.
+- `EPS` is an explicit empty symbol. It consumes nothing but writes an empty yield to its original `ε` node.
+- `ALT` starts one alternative of a definition. `ALT` nodes link the alternatives together and point to their first symbols. They are graph structure and write no yields themselves.
+- `END` finishes a definition. It writes the definition's completion yield and returns to the callers waiting for that definition.
+
+The grammar as written also has four EBNF node kinds:
+
+- `DO` represents `( G )`;
+- `OPT` represents `[ G ]`;
+- `KLN` represents `{ G }`;
+- `POS` represents `< G >`.
+
+These nodes are important in the original graph because the resulting derivation must contain the brackets the user wrote. They are not executed directly. The cover replaces them with calls, `EPS`, `FORK`, and back edges, but those executable nodes write their yields onto the original `DO`, `OPT`, `KLN`, or `POS` occurrence and body nodes.
+
+The cover introduces only two new node kinds:
+
+- `FORK` is a yield-silent choice inside the current cluster;
+- `DONE` recreates the definition and occurrence yields of an inlined call.
+
+Everything else that may look special in a diagram is built from ordinary nodes or graph metadata.
+
+### Hidden calls
+
+Sometimes factoring finds a common prefix inside several different calls:
+
+```
+S = z A c | z B d | z C e .
+A = a x .
+B = a y .
+C = a q .
+```
+
+After the shared `z`, the calls of `A`, `B`, and `C` all begin with `a`. We would like to read that `a` once. Directly inlining the three definitions at this point would be wrong, however. An inlined `DONE(A)` uses the current cluster start as the start of `A`, but the current cluster is still `S`, which started before `z`. The yields for `A`, `B`, and `C` would receive the wrong left extent.
+
+The cover therefore creates a hidden definition—say `H`—and calls it after `z`:
+
+```
+S = z H( 0 → c | 1 → d | 2 → e ) .
+H = a FORK( x → 0 | y → 1 | q → 2 ) .
+```
+
+`H` is not a new node kind. Its definition and occurrence are ordinary `N` nodes. Calling it creates a real cluster at the position after `z`, so the shared `a` and the completions of `A`, `B`, and `C` receive the correct start position.
+
+The hidden call itself produces no `H` yield in the user's grammar, because there was no `H` there. Its executable nodes instead refer through `origins` and port metadata to the original `A`, `B`, and `C` definitions and occurrences.
+
+### Ports
+
+The hidden definition has several possible meanings when it finishes. Completing `x` means that the original call was `A` and parsing must continue at `c`; completing `y` means `B` and continuation `d`; completing `q` means `C` and continuation `e`.
+
+A **port** records that result. Each exit is an ordinary `END` node carrying a small port number:
+
+```
+END 0  → return as A, continue at c
+END 1  → return as B, continue at d
+END 2  → return as C, continue at e
+```
+
+On return, the port selects both the correct continuation and the original call occurrence that receives the yield. Ports therefore let one shared hidden definition stand for several original calls without merging their meanings. A port is metadata on `END` and on the calling `N`; it is not a separate `GrammarNode` kind and contributes no node to the reconstructed derivation.
+
+### Metadata and labels
+
+Finally, three names describe relationships rather than node kinds:
+
+- `origins` maps an executable node to the nodes in the grammar as written that receive its yields;
+- a port maps one hidden-call exit to its original call and continuation;
+- `LOOP` names a back edge to an existing `FORK`.
+
+The distinction is useful: `FORK` and `DONE` are real execution nodes; hidden calls use ordinary `N` and `END`; `origins`, ports, and `LOOP` only explain how those nodes relate to the original grammar or to each other.
 
 Factoring and LazyCNP reinforce each other: factoring postpones a split until the inputs truly differ; LazyCNP makes the shared prefix run like recursive descent.
 
-## 7. The frontier prevents repeated private work
+## 6. The frontier prevents repeated private work
 
-Delayed registration has a danger. Suppose one path privately parses a long call `E` at position `j`. A later path reaches the same `(E, j)). Because the first cluster was never registered, the second path cannot find it and might parse all of `E` again.
+Delayed registration has a danger. Suppose one path privately parses a long call `E` at position `j`. A later path reaches the same `(E, j)`. Because the first cluster was never registered, the second path cannot find it and might parse all of `E` again.
 
 With many paths and a long suffix, repeated private work can turn linear sharing into quadratic work.
 
@@ -271,11 +411,10 @@ This gives a useful work bound:
 
 Thus LazyCNP does at most roughly the fast work of CNP plus the general work of CNP: about twice CNP's work in the constructed worst case, while usually doing much less bookkeeping on deterministic inputs.
 
-The **watermark** is a smaller optimization. It is the greatest start position of any registered cluster. Beyond it, no registered cluster can exist, so the parser skips the global-table lookup. The watermark improves constants; unlike the frontier, it is not needed for the complexity bound.
+The **watermark** is a smaller optimization. It is the greatest start position of any registered cluster. Beyond it, no registered cluster can exist, so the parser skips the global-table lookup. The watermark improves constants; unlike the frontier, it is not needed for the complexity bound. This is a familiar high-water-mark technique, but its application to CRF cluster lookup does not appear in the standard CNP description; it would also be valid, though less effective, in plain CNP.
 
-<div class="print-page-break"></div>
 
-## 8. The complete algorithm
+## 7. The complete algorithm
 
 The parser begins with a registered start cluster and one descriptor. Each descriptor restores its slot, cluster, and input position, snapshots the frontier, and runs nodes in a tight loop.
 

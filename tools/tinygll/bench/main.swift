@@ -86,6 +86,14 @@ let cases: [(suite: String, grammar: String, input: String)] = {
     // frontier lazy CNP reruns E for each of them.
     let B = "S = a S | Z . Z = W E . W = a W | ε . E = c { d } ."
     for n in [400, 800] { c.append(("B shared E (the bound)", B, times("a", n) + "c" + times("d", n))) }
+    // The bound within one path (LazyCNP.md, section 6): S = A A . A = B B . … = ε, k levels.
+    // Each call comes back to the same position after reading nothing; without the empty stamp
+    // lazy CNP runs 2^(k+1) − 2 calls fast (k = 16: 131,070) where CNP makes 3k + 1 descriptors.
+    for k in [8, 16] {
+        let names = Array("ABCDEFGHIJKLMNOPQRTUVWXYZ")
+        let levels = (0..<(k - 1)).map { "\(names[$0]) = \(names[$0 + 1]) \(names[$0 + 1]) ." }
+        c.append(("C empty chain (the bound)", "S = A A . " + levels.joined(separator: " ") + " \(names[k - 1]) = ε .", ""))
+    }
     for (n, seed) in [(1_000, UInt64(1)), (10_000, UInt64(2)), (10_000, UInt64(3))] {
         c.append(("P small language", language, program(length: n, seed: seed)))
     }

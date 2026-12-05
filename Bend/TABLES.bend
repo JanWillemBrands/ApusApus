@@ -93,6 +93,16 @@ def followsOf(+x: Nat, facts: +List<FollowFact>) -> +List<Maybe<&2, Nat>>:
     case Con{FollowFact{+y, +n}, rest}:
       maybeIf(Nat.is_eq(y, x), n, followsOf(x, rest))
 
+# The tokens an occurrence of a nonterminal can begin with: none when it must read nothing.
+def firstsByNeed(need: Core.Need, +ts: +List<Nat>) -> +List<Nat>:
+  match need:
+    case Core.Nothing{}:
+      []
+    case Core.Anything{}:
+      ts
+    case Core.Something{}:
+      ts
+
 # The tokens the items can begin with, by the tables.
 def firstOfItems(items: +List<Core.Sym>, +firsts: +List<FirstFact>, +nulls: +List<Nat>) -> +List<Nat>:
   match items:
@@ -101,7 +111,7 @@ def firstOfItems(items: +List<Core.Sym>, +firsts: +List<FirstFact>, +nulls: +Lis
     case Con{Core.Terminal{+k}, rest}:
       [k]
     case Con{Core.Nonterminal{+y, +need}, +rest}:
-      Sets.joinNats(firstsOf(y, firsts), natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), firstOfItems(rest, firsts, nulls)))
+      Sets.joinNats(firstsByNeed(need, firstsOf(y, firsts)), natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), firstOfItems(rest, firsts, nulls)))
 
 def followHas(+x: Nat, +n: Maybe<&2, Nat>, +follows: +List<FollowFact>) -> Bool:
   maybeIn(n, followsOf(x, follows))

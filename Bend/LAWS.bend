@@ -16,7 +16,9 @@ import ./PREDICT.bend as Pr
 import ./SUPPORT.bend as Sup
 import ./VIEW.bend as View
 import ./LAZY.bend as Lz
+import ./BUDGET.bend as Bg
 import ./COVER.bend as C
+import ./NEED.bend as Nd
 import ./PROOF_RUN.bend as R
 import ./PROOF_NEEDS.bend as N
 import ./PROOF_GROW.bend as GW
@@ -41,6 +43,10 @@ import ./PROOF_RULE.bend as Rule
 #
 # WHAT A LAW PROMISES. Most laws say what an answer means ("whenever `exactSteps` hands out a
 # set, ..."); the answer laws (below) say that an answer always comes, with the fuel given.
+# Both are about the algorithm itself: no algorithm falls back on another, and an answer law
+# is proven from the algorithm's own run, never from a check. A meaning law alone says nothing
+# when the check fails; an algorithm whose answer law is not proven yet says so in its heading
+# (CONDITIONAL), and the law names the runtime check it rests on.
 # Four statements use a small predicate from a proof file: `R.isAnswer` and `N.isSteps` (an
 # answer came), `GW.tableSize` (the size of the LL(1) tables) and `Rule.FullAt` (a node over
 # all the tokens).
@@ -215,9 +221,11 @@ law predict_every_parse_step:
   for +got: {Pr.predictedSteps(fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   Core.EveryParseStep(grammar, start, input, set)
 
-# PREDICTION ONLY SAVES WORK. When the plain parser ends in a closed state and a parser with
-# any prediction ends in a supported state (every fact in it is needed, SUPPORT.bend), every
-# fact of the second run is also in the first: prediction adds no task, step or edge.
+# PREDICTION ONLY SAVES WORK (CONDITIONAL). When the plain parser ends in a closed state and a
+# parser with any prediction ends in a supported state (every fact in it is needed,
+# SUPPORT.bend), every fact of the second run is also in the first: prediction adds no task,
+# step or edge. Rests on the runtime support check `Sup.supportedState`: that the predicting
+# run is always supported is not proven.
 law predict_saves_work:
   for fuelPlain: Nat
   for fuelOther: Nat
@@ -231,9 +239,10 @@ law predict_saves_work:
   for +gotOther: {Sup.supportedState(fuelOther, pr, grammar, start, input) == Some{other} : Maybe<&2, Gll.GState>}
   {Sup.factsWithin(Sup.factsOf(other), plain) == True{} : Bool}
 
-# AN LL(1) GRAMMAR LEAVES NO DEAD WOOD. When the input has a parse tree and the LL(1) parser
-# (PREDICT.bend, `ll1Steps`) hands out a set of steps, that set is exact: the steps of the
-# parse trees and nothing else.
+# AN LL(1) GRAMMAR LEAVES NO DEAD WOOD (CONDITIONAL). When the input has a parse tree and the
+# LL(1) parser (PREDICT.bend, `ll1Steps`) hands out a set of steps, that set is exact: the steps
+# of the parse trees and nothing else. Rests on `ll1Steps`' runtime support check: that it
+# always answers on an LL(1) grammar is not proven.
 law ll1_no_dead_wood:
   for fuel: Nat
   for +grammar: +List<Core.Production>
@@ -339,9 +348,26 @@ law steps_every_parse_step:
   for +got: {View.checkedSteps(fuel, grammar, start, input, steps) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   Core.EveryParseStep(grammar, start, input, set)
 
-# THE LAZY PARSER MISSES NOTHING. Whenever the lazy parser (LAZY.bend: GLL with
-# prediction, run in place where the grammar is deterministic) hands out a set of steps, every
-# step of every parse tree is in it.
+# THE LAZY PARSER IS COMPLETE. Whenever lazy CNP (LAZY.bend: GLL with a predictor, run in
+# place where the grammar is deterministic) finishes, every step of every parse tree the
+# predictor admits is in its state. Proven from the run itself (a ghost log of the run, LAZY_LOG.bend,
+# keeps an invariant; PROOF_LAZY_INV.bend): no step check, no fallback.
+law lazy_complete:
+  for tree: Core.Tree
+  for +fuel: Nat
+  for +pred: Gll.Pred
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +t: Gll.GState
+  for +e: {Lz.parseWith(fuel, pred, g, start, input) == Gll.GDone{t} : Gll.GRun}
+  for +rr: {Core.reads([tree], g, [Core.Nonterminal{start, Core.Anything{}}], input, 0n) == True{} : Bool}
+  for +ad: {Check.admitsAll([tree], pred, input, 0n) == True{} : Bool}
+  {Core.allIn(Core.steps([tree], 0n), Check.stepsOf(t)) == True{} : Bool}
+
+# THE LAZY PARSER MISSES NOTHING. Whenever the lazy parser (the LL(1) tables, then lazy CNP with
+# them) hands out a set of steps, every step of every parse tree is in it. No step check: the
+# set is the finished run's steps, and `lazy_complete` covers them.
 law lazy_every_parse_step:
   for fuel: Nat
   for +grammar: +List<Core.Production>
@@ -351,17 +377,38 @@ law lazy_every_parse_step:
   for +got: {Lz.lazySteps(fuel, grammar, start, input) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   Core.EveryParseStep(grammar, start, input, set)
 
-# THE LAZY PARSER ALWAYS ANSWERS. With the predicting parser's fuel, `lazySteps` hands out
-# its steps.
-law lazy_answers:
+# THE LAZY PARSER ALWAYS FINISHES, within a budget polynomial in the grammar and the input: with
+# fuel 1 + |univ| for the loop (each descriptor once) and `depthBound` for every run in place
+# (3 + 3R + (3R + 3)·|G|·(n + 1) steps, R the longest right side), it is never cut short and
+# never runs out. The empty stamp makes this hold; without it a chain of nullable calls runs in
+# place exponentially often.
+law lazy_finishes:
+  for +fuel: Nat
+  for +pred: Gll.Pred
+  for +g: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +hu: {Nat.is_le(1n+List.length(&2, Gll.Desc, Run.univ(g, input)), fuel) == True{} : Bool}
+  for +hd: {Nat.is_le(Bg.depthBound(g, input), fuel) == True{} : Bool}
+  {Bg.isDone(Lz.parseWith(fuel, pred, g, start, input)) == True{} : Bool}
+
+# THE LAZY PARSER ALWAYS ANSWERS. With fuel for the loop (1 + |univ|), for every run in place
+# (`depthBound`) and for the LL(1) tables (1 + their size), `lazySteps` hands out its steps.
+law lazy_parser_answers:
+  for +fuel: Nat
   for +grammar: +List<Core.Production>
   for +start: Nat
   for +input: +List<Nat>
-  {R.isAnswer(Lz.lazySteps(1n+Nat.add(List.length(&2, Gll.Desc, Run.univ(grammar, input)), GW.tableSize(grammar, start)), grammar, start, input)) == True{} : Bool}
+  for +hu: {Nat.is_le(1n+List.length(&2, Gll.Desc, Run.univ(grammar, input)), fuel) == True{} : Bool}
+  for +hd: {Nat.is_le(Bg.depthBound(grammar, input), fuel) == True{} : Bool}
+  for +ht: {Nat.is_le(1n+GW.tableSize(grammar, start), fuel) == True{} : Bool}
+  {R.isAnswer(Lz.lazySteps(fuel, grammar, start, input)) == True{} : Bool}
 
-# THE LAZY PARSER SAVES WORK. When the plain engine ends in a closed state and the lazy parser, with any
-# predictor, ends in a supported state (every fact in it is needed, SUPPORT.bend), every fact of
-# the lazy parser's state is in the plain one: the lazy parser adds no task, cluster, edge, pop or step.
+# THE LAZY PARSER SAVES WORK (CONDITIONAL). When the plain engine ends in a closed state and the
+# lazy parser, with any predictor, ends in a supported state (every fact in it is needed,
+# SUPPORT.bend), every fact of the lazy parser's state is in the plain one: the lazy parser adds
+# no task, cluster, edge, pop or step. Rests on the runtime support check `Lz.supportedState`:
+# that the lazy run is always supported is not proven.
 law lazy_saves_work:
   for fuelPlain: Nat
   for fuelOther: Nat
@@ -407,8 +454,8 @@ law cover_every_parse_step:
   for every: C.EveryTreeIn(f, startF, input, set)
   Core.EveryParseStep(g, start, input, C.liftChain(chain, set))
 
-# THE LAZY PARSER ON A COVER MISSES NOTHING OF THE GRAMMAR AS WRITTEN. Run on F, which covers G,
-# its steps carried back have every step of every parse tree of G.
+# THE LAZY PARSER ON A COVER MISSES NOTHING OF THE GRAMMAR AS WRITTEN. Run on F, which covers
+# G, its steps carried back have every step of every parse tree of G.
 law lazy_cover_every_parse_step:
   for fuel: Nat
   for +g: +List<Core.Production>
@@ -552,3 +599,19 @@ law extent_with:
   for +set3: +List<Core.Bsr>
   for +got: {Extent.selectedWith(fuel, grammar, source, gmarks, rmarks, emarks, start, input) == Some{set3} : Maybe<&2, +List<Core.Bsr>>}
   Extent.EmbedsSelected(grammar, gmarks, rmarks, emarks, start, input, set3)
+
+# ======== SEEDING BY NEED ========
+
+# A SET OF STEPS THAT PASSES THE CHECK BY NEED HAS EVERY STEP OF EVERY PARSE TREE. The check asks
+# each call's seeds by its caller's need (NEED.bend): a caller that must read something only the
+# productions whose FIRST holds the next token. However the steps were computed (tinyGLL,
+# ApusApus, the engine seeding by need), when they pass it, no step of a parse tree is missing.
+law need_every_parse_step:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +steps: +List<Core.Bsr>
+  for +set: +List<Core.Bsr>
+  for +got: {Nd.checkByTables(fuel, grammar, start, input, steps) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Core.EveryParseStep(grammar, start, input, set)

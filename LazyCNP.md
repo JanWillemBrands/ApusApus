@@ -1,24 +1,5 @@
 # Lazy CNP and the factored cover
 
-<style>
-@media print {
-  @page { size: A4; margin: 17mm 18mm 18mm; }
-  body { font-size: 10pt; line-height: 1.34; }
-  h1 { font-size: 21pt; margin: 0 0 12pt; }
-  h2 { font-size: 15pt; margin: 16pt 0 7pt; break-before: page; page-break-before: always; }
-  h3 { font-size: 12pt; margin: 12pt 0 5pt; }
-  h2, h3, h4 { break-after: avoid-page; page-break-after: avoid; }
-  p, li { orphans: 3; widows: 3; }
-  pre, table, blockquote { break-inside: avoid-page; page-break-inside: avoid; }
-  table { width: 100%; border-collapse: collapse; font-size: 8.5pt; line-height: 1.22; }
-  thead { display: table-header-group; }
-  th, td { padding: 3pt 4pt; vertical-align: top; }
-  pre { font-size: 8.25pt; line-height: 1.2; }
-  code { overflow-wrap: anywhere; }
-  pre code { overflow-wrap: normal; }
-}
-</style>
-
 A GLL parser that only sporadically uses the full machinery: deterministic stretches run like
 plain recursive descent, and descriptors, clusters and return edges are made only where the
 grammar really branches. It is built in `tinyGLL`; ApusApus follows only if it pays off (it is
@@ -44,7 +25,7 @@ shows exactly what lazy CNP adds. The app uses `LazyCNP`.
 | Part | Where in Bend (section 8) |
 |---|---|
 | the step check: a GLL state as a view of its steps | `VIEW.bend`, law `steps_every_parse_step` |
-| the lazy parser, checked, with fallback | `LAZY.bend`, laws `lazy_every_parse_step`, `lazy_answers`; `LAZY_EX.bend` |
+| the lazy parser, no step check, no fallback (since 2026-12-05) | `LAZY.bend`, laws `lazy_complete`, `lazy_every_parse_step`, `lazy_finishes`, `lazy_parser_answers`; `LAZY_EX.bend` |
 | the factored cover: covers, `inline`, `abstract` | `COVER.bend`, laws `covers_chain`, `cover_every_parse_step`, `lazy_cover_every_parse_step`, `inline_covers`, `abstract_covers` |
 
 ## The design as it stands (2026-11-23)
@@ -202,7 +183,7 @@ branch. Every result reaches a waiter through `resume`, whether the waiter came 
 (through `leave`) or after it (through `enter`), so arrival order does not matter.
 
 An engine is `enter`, `leave`, and two hooks, `startPath` (a descriptor starts) and `willSplit`
-(a FORK splits). `CNP.swift` is 54 lines, `LazyCNP.swift` 150. Their diff is exactly lazy CNP.
+(a FORK splits). `CNP.swift` is 54 lines, `LazyCNP.swift` 175. Their diff is exactly lazy CNP.
 
 **CNP.** `enter` finds or makes the cluster (X, j), adds the edge (once), hands it the pops found
 so far, and seeds the alternates `viable` admits for the caller's need. A later caller that
@@ -229,6 +210,12 @@ accepts nothing seeds the alternates that read nothing, once (`seededEmptyAltern
   CNP would have, at the moment a second path could need them.
 - `startPath` sets `priorFrontier = frontier`: the highest position at which any call ran fast,
   as earlier paths left it.
+- **The empty stamp** (2026-12-04). When a fast call of X returns having read nothing, `leave`
+  stamps X with the position and the port (`emptyAt`, `emptyPort`: two integers per definition).
+  A later fast `enter` of X at that position, for a caller whose need accepts empty, returns as
+  the first call did, without running X again. No set and no reset: a stamp at or below the
+  prior frontier is never read, since no path goes fast there, so every stamp read is the current
+  path's, and on one path the same call reading nothing has the same outcome.
 
 ### The generated LazyCNP parser
 
@@ -291,10 +278,16 @@ the norm.
   is not tinyGLL's engine.
 - The counting (fast work, at most once per (X, j), at most one general rerun) is not proven
   anywhere. It is open item 1 below.
-- One point needs care in a proof. "At most once per (X, j)" holds across paths; within one
-  path, calls that read nothing can come back to the same position and call again (`S = A A`,
-  `A = ε`). That is bounded by the grammar, not the input: `recursiveWithoutConsuming` stops left recursion and the
-  needs stop empty loop rounds. A constant factor, not a growth factor.
+- Within one path the frontier does not help: calls that read nothing come back to the same
+  position and call again. Until 2026-12-04 that was claimed "a constant factor"; it is one for
+  a fixed grammar, but exponential in the grammar. `S = A1 A1 . A1 = A2 A2 . … Ak = ε` ran
+  2^(k+1) − 2 fast calls (k = 16: 131,070, 129 ms) where CNP makes 3k + 1 descriptors; Bend's
+  lazy parser ran out of fuel on it for k = 3 and fell back. **The empty stamp** fixes it: on one
+  path a call comes back to a position only after reading nothing, and then it is stamped, so
+  each (X, j) runs fast at most once on a path as well as across paths. Now k fast calls. Cost:
+  none measurable (bench.sh and bench-generated.sh, old against new, identical counts, times
+  within noise); check.sh and check-generated.sh identical. The idea is packrat memoisation
+  (Ford, ICFP 2002), cut down to empty spans at the current position.
 
 **The price.** To protect the worst case, the frontier sometimes sends a second path through a
 stretch an earlier path ran fast into general mode, where it could have stayed fast: most of
@@ -318,7 +311,7 @@ the small language P's 377 descriptors, and B's 6%.
 - `tools/tinygll/bench-generated.sh`: the small language (BNF) as generated CNP, generated
   LazyCNP and interpreted LazyCNP, all optimised.
 - Bend: the step check (`steps_every_parse_step`); the lazy parser misses no step and always
-  answers (`lazy_every_parse_step`, `lazy_answers`); covers (above), also for the lazy parser
+  answers (`lazy_every_parse_step`; `lazy_answers` was proven through a fallback and removed on 2026-12-04); covers (above), also for the lazy parser
   run on F (`lazy_cover_every_parse_step`).
 
 ### What it costs and gains (median of five, `baseline-2026-11-23-forks-*.tsv`)
@@ -348,7 +341,22 @@ The costs:
 1. **The bound in Bend.** Lazy CNP ≤ about 2 × CNP + O(n) is argued, not proven.
 2. **The lazy parser's steps are always closed** (Bend section 8, item 4), so that no fallback is
    ever needed. Deferred.
-3. **Need-aware seeding** (`seededEmptyAlternatives`): keep it, or drop it to match Bend until Bend gets item 6b.
+3. ~~**Need-aware seeding** (`seededEmptyAlternatives`): keep it, or drop it to match Bend until Bend gets item 6b.~~
+   Decided 2026-12-03: keep it. Measured by seeding every call as if its caller accepted nothing
+   (Bend's rule; the flag then never fires). Correctness is unchanged (check.sh identical on
+   34,004 inputs), but `{ a | ε } b`, the loop whose body can read nothing, loses its fast path:
+
+   | L4, 10,001 characters | Descriptors | ms |
+   |---|---|---|
+   | lazy CNP, need-aware | 1 | 11.6 |
+   | lazy CNP, not | 30,001 | 30.3 |
+   | CNP, need-aware | 20,001 | 19.8 |
+   | CNP, not | 30,001 | 29.3 |
+
+   Every other benchmark case is unchanged; over the check corpus lazy CNP makes 2.5% more
+   descriptors without it (35,805 → 36,714), CNP 0.3%. A round that must read something no
+   longer starts the body's empty alternative, so the loop stays LL(1). What remains open is
+   Bend's side: item 6b (section 8), so that the twin seeds as tinyGLL does.
 4. **Dead wood differs** from the grammar as written: a merged node predicts with the union of
    its origins' sets. Derivations are identical; `check.sh` compares yields engine against engine
    and derivations against the reference. Exact dead wood would need a test per origin.
@@ -1001,7 +1009,9 @@ answers" from `checked_always_answers`.
    has no mutual recursion; a split turns the open calls into clusters and lets GLL call),
    `checkedLazy`, and `lazySteps` with fallback to the predicting parser; laws
    `lazy_every_parse_step` and `lazy_answers` (`PROOF_LAZY.bend`, from PROOF_PREDICT's walk
-   and the predicting parser's answer law).
+   and the predicting parser's answer law). **Withdrawn 2026-12-04:** with the fallback,
+   `lazy_answers` held whether or not lazy CNP was right, so the fallback and that law were
+   removed; `lazy_every_parse_step` stays, conditional on the step check (item 4 below).
 3. `LAZY_EX.bend`: the step check accepts the plain engine's steps and refuses them with one
    missing; on eight grammars (a list, ambiguous left recursion, an optional, a cyclic nullable
    grammar, and EBNF translations of `{ }`, `< >`, `[ ]`) the lazy parser hands out the predicting
@@ -1029,22 +1039,102 @@ nothing), so both alternates of the loop's head are admitted where one applies.
 **Still open.**
 
 4. The lazy parser's steps are always closed (no fallback needed): a real theorem about the engine,
-   as large as `engine_closed`. Deferred until after the review.
+   as large as `engine_closed`. **False as first stated (2026-12-04):** without tinyGLL's
+   frontier and an empty stamp, `S = A1 A1 . A1 = A2 A2 . … = ε` makes the inline runs
+   exponential in the grammar, so with fuel polynomial in |G| and n it falls back (k = 3
+   already). **The frontier and the empty stamp are now in `LAZY.bend`** (as in `LazyCNP.swift`;
+   section 6, the bound), and `LAZY_EX.chain_no_fallback` holds where the old engine fails. On
+   `< ( d | ε ) >` the frontier costs lazy 19 descriptors and 10 clusters instead of 13 and 7 (the
+   predicting engine: 27 and 11). With fuel 4·|univ| + tableSize the lazy parser answers without
+   the fallback on all 338 grammars exported by the Swift suite and on the chain up to k = 12.
+   **Proven so far (2026-12-04, `Bend/PROOF_BUDGET.bend`):** one inline run is never cut.
+   `item_ends`: with fuel at least the potential Φ = 3 + 3 per item left in the current
+   production and the open callers (+ 4 per open caller) + (3R + 3) per (production, position)
+   pair not yet covered (open, stamped, or behind the position), `inline` never runs out: a token
+   or a stamped call uses up an item, a call made in place covers a pair, a return covers its pair
+   again by the stamp or the position. `run_inline_ends`: every descriptor's run ends with
+   `depthBound` = 3 + 3R + (3R + 3)·|G|·(n + 1) fuel, linear in n. Only the stamp is needed for
+   this; without it the chain is the counterexample. **`lazy_finishes` (law, proven
+   2026-12-04):** with fuel at least 1 + |univ| and `depthBound` (BUDGET.bend), `parseWith` ends in
+   `GDone`, for every predictor: every run keeps descriptors, edges and pops within bounds and
+   never raises the measure (`inline_good`, a bounds-only invariant, since fast runs do not keep
+   PROOF_RUN's full one), so the loop ends within 1 + |univ| rounds (`run_done`). Lazy CNP's work
+   is thus at most |univ| = O(|G|·n²) descriptors, each run in place for O(|G|·R·n) steps.
+   **Closed 2026-12-05** (stage 3 below): the step check is gone; the finished run is proven
+   complete from the run itself.
+   **Since 2026-12-04 there is no fallback** (Bend/README.md, "No fallbacks"): `lazySteps` is
+   the checked lazy parser alone, and its answer law is this item. Plan: a check tailored to
+   lazy CNP (a caller served by a fast run needs its step only at that run's end), a tree walk
+   proving that check complete (uniqueness of a fast run's end by induction on the tree), and a
+   run invariant proving lazy CNP always passes it.
+   **Stage 1 done (2026-12-04, `Bend/LAZY_LOG.bend`):** the engine with a ghost log (every item
+   visited, with the open calls above it; every stamp, with its run's open calls), and the
+   walk's six assumptions as checks (P1–P6, listed in the file). All six hold on the 338
+   exported grammars (139 with stamps, 45 with clusters made at a split). They have teeth:
+   registering only the innermost open call (the 2026-11-22 bug) fails P6 on 10 grammars, a
+   stamp hit that skips the caller's step fails P1 on 4. P6 was missing from the first design
+   and was found by that mutant. Designing the walk added P7 (inside a stamped run no call goes
+   by GLL) and P8 (a stamp's run began with the one admitted production), and made P6 and P7
+   use the stamp case in full; all eight hold on the 338 grammars.
+   **Stage 2 done (2026-12-05, `Bend/PROOF_LAZY_WALK.bend`, 1,582 lines, `--verdict` passes):**
+   `lazy_walk_complete`: a finished run whose log passes the eight checks and that has the start
+   symbol's cluster holds every step of every parse tree the predictor admits. The walk follows
+   the tree through the visited items: a token or a stamped call moves on in place, a call made
+   in place is walked under one more open call and returns to its caller where the tree says (a
+   run in place follows the tree, its production being the one admitted), a call made by GLL
+   (from its cluster's seed, or from the run cut at a split, which never ended on its own: P4)
+   ends in a real pop that the caller's real return edge meets, and after a split the rest of
+   the node goes on with no open call, its path registered (P6). A stamped call is walked inside
+   the stamped run, where everything is at the stamp's position (P5, P7), so the tree's node
+   there reads nothing.
+   **Stage 3 done (2026-12-05; `Bend/PROOF_LAZY_RUN.bend`, `PROOF_LAZY_STATE.bend`,
+   `PROOF_LAZY_INV.bend`, about 4,700 lines, `--verdict` passes):** the logged run is LAZY.bend's
+   run step for step (`run_sim`), and whenever it finishes its log passes the eight checks with
+   the start symbol a cluster (`run_ok`, `lazy_checks`). The invariant at each visited item: the
+   rules of all earlier visits hold against the log with this visit added; every descriptor ever
+   made is still to do or was visited with no open call; PROOF_RUN's state invariant without its
+   two closure parts, plus "every return edge's key is a cluster"; and for every call open on
+   the stack (`OccT`): it started with its one production, has not ended, read only between its
+   start and here, called nothing by GLL, and has no cluster. Ghost ids, fresh per call made in
+   place, make a stack name one run: a new visit is under no stamped run's stack, and a fresh
+   call has nothing in the log yet. Each step of the engine keeps the invariant (a token, a
+   stamped call, a call in place, the end of a call in place with or without its need, a call by
+   GLL that registers the open path, the end of the descriptor's node). With the walk this gives
+   **`lazy_complete`**: whenever lazy CNP finishes, its state holds every step of every parse
+   tree the predictor admits. So `lazySteps` now hands out the finished run's steps with no step
+   check; `lazy_every_parse_step` and `lazy_cover_every_parse_step` are no longer conditional, and
+   **`lazy_parser_answers`** (fuel ≥ 1 + |univ|, ≥ `depthBound`, ≥ 1 + tableSize) follows from
+   `lazy_finishes` and the tables closing (PROOF_GROW).
+   **The theorem to prove:** that fuel always suffices, stated relative to CNP (each descriptor and
+   each inline step at most once: lazy work ≤ about 2 × CNP's). Cubic time is then inherited:
+   GLL is worst-case cubic (Johnstone, SLE 2023; Afroozeh and Izmaylova, "Faster, Practical GLL
+   Parsing").
 6. Need-aware prediction, the `< >` row above, in two parts. The example is `< ( d | ε ) >`,
    whose body can read nothing.
    - 6a, need-aware FIRST in the tables: an occurrence that must read nothing (`G⁰`) begins
      with no token, so `H = G⁰` is no longer a candidate. One case in `firstOfItems`; proofs in
      PROOF_TABLES (FIRST soundness) and PROOF_GROW (counting). Tried in a scratch copy: lazy
-     17 → 13 descriptors, predicting GLL 30 → 27.
+     17 → 13 descriptors, predicting GLL 30 → 27. **Done 2026-12-03** (`LAZY_EX.positive_work`:
+     predicting 27 descriptors / 11 clusters, lazy 13 / 7).
    - 6b, need-aware seeding at the call: the rounds call the body with need `Something`, but
      its production `G = E` (reads nothing) is still started, because its predict set comes
      from FOLLOW; whether it can apply depends on the caller's need, so no table can say it.
      tinyGLL's rule (a caller that needs something gets only alternates that begin with the
-     next token; seeds are the union of what callers asked). Touches the engine, the check,
-     the GLL walk, the prediction proof, the run invariant and answer laws, and support: as
-     large as item 4.
-7. ApusApus's own steps, mapped to the core, checked by `steps_every_parse_step`: after the
-   review.
+     next token; seeds are the union of what callers asked). **Done 2026-12-03** as a check,
+     not a rewrite of the predicting engine: `NEED.bend` (predictor by need, the check
+     `closedByNeed` that seeds every return edge by its need and resumes only where the
+     continuation is admitted, as ApusApus's `continuationViable`; the view by need; GLL seeding
+     by need, untrusted) and `PROOF_NEED.bend`, law `need_every_parse_step`: a set of steps
+     passing `checkByTables` misses no step of any parse tree. `NEED_EX`: 18 descriptors against
+     27.
+7. ApusApus's own steps, mapped to the core, checked. **Done 2026-12-03**, by the check by need
+   of 6b rather than `steps_every_parse_step` (Swift seeds by need and resumes with lookahead,
+   so the plain check would refuse its steps). `STEPCHECK.bend` maps Swift's steps back to the
+   core, completes, untrusted, the steps Swift cannot record (the shapes' productions and a
+   round's non-link dots), and reports Closed or Open with the missing steps in Swift's slots;
+   `BendCheck.stepsPassTheCheck` runs it on every test case. The completion is untrusted only
+   in what it adds for unrecorded productions: a missing recordable step is never added, so
+   Closed means Swift recorded every recordable step of every parse tree.
 
 ## 9. Retrospective (2026-11-22)
 

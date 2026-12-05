@@ -10,6 +10,8 @@ import ./PREDICT_EX.bend as PredictEx
 import ./SUPPORT_EX.bend as SupportEx
 import ./LAZY_EX.bend as LazyEx
 import ./COVER_EX.bend as CoverEx
+import ./NEED_EX.bend as NeedEx
+import ./STEPCHECK_EX.bend as StepCheckEx
 
 # THE EXAMPLES. `bend EXAMPLES.bend` checks each example of the core by computation: a false
 # one makes it fail. They show the definitions on small grammars, and the translation and the

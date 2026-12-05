@@ -83,7 +83,7 @@ struct BendExport {
     /// with `guards`, with the steps of the admissible trees (`guardReport`); with `extents`, with
     /// the steps of the best-extent trees (`extentReport`).
     /// `rootKept` says whether the root still spans the input (after the Oracle, if it ran).
-    static func export(grammar text: String, input: String, imports: String, oracle: Bool = false, prefer: Bool = false, guards: Bool = false, extents: Bool = false) throws -> (text: String, rootKept: Bool) {
+    static func export(grammar text: String, input: String, imports: String, oracle: Bool = false, prefer: Bool = false, guards: Bool = false, extents: Bool = false, steps checkSteps: Bool = false) throws -> (text: String, rootKept: Bool) {
         let oracle = oracle || prefer || guards || extents
         let parser = try ApusParser(fromString: "whitespace : /\\s+/.\n" + text)
         let grammar = try parser.parse(explicitStartSymbol: "")
@@ -107,7 +107,8 @@ struct BendExport {
         out += oracle ? "# Yields after Oracle.disambiguate()\n" : ""
         out += "# Nonterminals: " + translation.nonterminalNames.enumerated().map { "\($0.offset) = \($0.element)" }.joined(separator: ", ") + "\n"
         out += "# Swift yields kept: \(steps.count); completion yields left out: \(translation.droppedCompletionYields)\n\n"
-        out += "import Base\nimport \(imports)SYNTAX.bend as Spec\nimport \(imports)COMPARE.bend as Compare\n\n"
+        out += "import Base\nimport \(imports)SYNTAX.bend as Spec\nimport \(imports)COMPARE.bend as Compare\n"
+        out += checkSteps ? "import \(imports)STEPCHECK.bend as SC\n\n" : "\n"
         out += "def grammar() -> +List<Spec.Production>:\n  [" + translation.productions.joined(separator: ",\n   ") + "]\n\n"
         out += "def start() -> Nat:\n  \(startID)n\n\n"
         out += "def input() -> +List<Nat>:\n  [" + tokens.kinds.map { "\($0)n" }.joined(separator: ", ") + "]\n\n"
@@ -115,7 +116,9 @@ struct BendExport {
         out += "def guards() -> +List<Spec.GuardMark>:\n  [" + translation.guards.joined(separator: ",\n   ") + "]\n\n"
         out += "def extents() -> +List<Spec.ExtentMark>:\n  [" + translation.extents.joined(separator: ",\n   ") + "]\n\n"
         out += "def swiftSteps() -> +List<Spec.Bsr>:\n  [" + steps.joined(separator: ",\n   ") + "]\n\n"
-        out += extents
+        out += checkSteps
+            ? "def main() -> SC.StepReport:\n  SC.stepsReport(grammar(), start(), input(), swiftSteps())\n"
+            : extents
             ? "def main() -> Compare.Report:\n  Compare.extentReport(grammar(), guards(), marks(), extents(), start(), input(), swiftSteps())\n"
             : guards
             ? "def main() -> Compare.Report:\n  Compare.guardReport(grammar(), guards(), start(), input(), swiftSteps())\n"
@@ -316,6 +319,14 @@ enum BendReport: Equatable {
     case differ(exact: Int, swift: Int, missing: [String], extra: [String])
     /// Bend gave no answer within the time limit (it is proven to answer with enough time).
     case noAnswer
+    /// `Bend/STEPCHECK.bend`: Swift's `count` steps pass the check by need, so none of a parse
+    /// tree is missing (`need_every_parse_step`).
+    case closed(count: Int)
+    /// The steps the GLL rules ask for that Swift lacks, in Swift's slots (`missing`), and those
+    /// Swift does not record that the completion could not add (`unrecorded`, core steps).
+    case open(missing: [String], unrecorded: [String])
+    /// The tables did not close: the steps were not checked.
+    case unchecked
 }
 
 enum BendRunner {
@@ -348,10 +359,10 @@ enum BendRunner {
     static let bendDirectory = testProjectDirectory().appendingPathComponent("Bend").path + "/"
 
     /// Exports one grammar and input, runs Bend on it, and reads the report; also returns the file.
-    static func check(grammar: String, input: String, oracle: Bool = false, prefer: Bool = false, guards: Bool = false, extents: Bool = false) throws -> (report: BendReport, file: String, rootKept: Bool) {
+    static func check(grammar: String, input: String, oracle: Bool = false, prefer: Bool = false, guards: Bool = false, extents: Bool = false, steps: Bool = false) throws -> (report: BendReport, file: String, rootKept: Bool) {
         let executable = try #require(executable)
         let (text, rootKept) = try withParserIsolation {
-            try BendExport.export(grammar: grammar, input: input, imports: bendDirectory, oracle: oracle, prefer: prefer, guards: guards, extents: extents)
+            try BendExport.export(grammar: grammar, input: input, imports: bendDirectory, oracle: oracle, prefer: prefer, guards: guards, extents: extents, steps: steps)
         }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("apus-bend")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -383,6 +394,9 @@ enum BendRunner {
     /// with module prefixes taken out of the elements. Only the report's own line is read: bend
     /// may add other lines (such as "bend 2.0.40 is available: run bend update").
     static func read(_ output: String) throws -> BendReport {
+        if let found = output.split(separator: "\n").first(where: { $0.contains("STEPCHECK.") }) {
+            return try readSteps(String(found), output)
+        }
         guard let found = output.split(separator: "\n").first(where: { $0.contains("COMPARE.") }) else { throw RunError.unreadable(output) }
         let line = found.trimmingCharacters(in: .whitespaces)
         guard let marker = line.range(of: "COMPARE.") else { throw RunError.unreadable(output) }
@@ -406,6 +420,24 @@ enum BendRunner {
         throw RunError.unreadable(output)
     }
 
+    /// Reads `…STEPCHECK.Closed{9n}`, `…STEPCHECK.Open{[..], [..]}` or `…STEPCHECK.Unchecked{}`.
+    static func readSteps(_ found: String, _ output: String) throws -> BendReport {
+        let line = found.trimmingCharacters(in: .whitespaces)
+        guard let marker = line.range(of: "STEPCHECK.") else { throw RunError.unreadable(output) }
+        let report = String(line[marker.upperBound...])
+        if report.hasPrefix("Unchecked") { return .unchecked }
+        guard let open = report.firstIndex(of: "{"), report.hasSuffix("}") else { throw RunError.unreadable(output) }
+        let fields = topLevel(String(report[report.index(after: open)..<report.index(before: report.endIndex)]))
+        func elements(_ s: String) -> [String] {
+            let inner = s.trimmingCharacters(in: .whitespaces).dropFirst().dropLast()
+            return topLevel(String(inner)).filter { !$0.isEmpty }.map(plain)
+        }
+        if report.hasPrefix("Closed"), fields.count == 1,
+           let n = Int(fields[0].trimmingCharacters(in: .whitespaces).dropLast()) { return .closed(count: n) }
+        if report.hasPrefix("Open"), fields.count == 2 { return .open(missing: elements(fields[0]), unrecorded: elements(fields[1])) }
+        throw RunError.unreadable(output)
+    }
+
     /// Splits at the commas outside brackets and braces.
     static func topLevel(_ s: String) -> [String] {
         var parts: [String] = [], current = "", depth = 0
@@ -426,7 +458,7 @@ enum BendRunner {
     /// `../SPEC.Bsr{../SPEC.Slot{0n, [1n]}, 0n, 0n, 1n}` as `Bsr{Slot{0, [1]}, 0, 0, 1}`.
     static func plain(_ element: String) -> String {
         var s = element
-        while let r = s.range(of: "SPEC.") {
+        while let r = s.range(of: "SPEC.") ?? s.range(of: "SYNTAX.") ?? s.range(of: "CORE.") {
             var start = r.lowerBound
             while start > s.startIndex, !"{[, ".contains(s[s.index(before: start)]) { start = s.index(before: start) }
             s.removeSubrange(start..<r.upperBound)
@@ -458,6 +490,40 @@ struct BendCheck {
     @Test(arguments: cases)
     func againstExactSet(_ tc: TestCase) throws {
         try compare(tc, oracle: false)
+    }
+
+    /// Swift's own steps pass the check by need (`Bend/STEPCHECK.bend`, LazyCNP.md section 8,
+    /// item 7): every step the GLL rules ask for, given Swift's steps, is there, so no step of a
+    /// parse tree is missing, however Swift computed them. A failure names the steps Swift lacks.
+    @Test(arguments: cases)
+    func stepsPassTheCheck(_ tc: TestCase) throws {
+        var lines: [String] = []
+        for message in tc.pass {
+            let checked: (report: BendReport, file: String, rootKept: Bool)
+            do {
+                checked = try BendRunner.check(grammar: tc.grammar, input: message, steps: true)
+            } catch let error as BendExport.ExportError {
+                lines.append("BEND refused   \(tc.label) '\(message)': \(error)")
+                continue
+            }
+            switch checked.report {
+            case .closed(let count):
+                lines.append("BEND closed    \(tc.label) '\(message)': \(count) steps")
+            case .unchecked:
+                lines.append("BEND unchecked \(tc.label) '\(message)': the tables did not close")
+            case .open(let missing, let unrecorded):
+                lines.append("BEND open      \(tc.label) '\(message)': missing \(missing), unrecorded \(unrecorded)")
+                Attachment.record(checked.file, named: "\(tc.label) '\(message)'.bend")
+                Issue.record("\(tc.label) '\(message)': the GLL rules ask for steps Swift lacks: \(missing) (unrecorded: \(unrecorded)), with grammar: \(tc.grammar)")
+            case .noAnswer:
+                lines.append("BEND no answer \(tc.label) '\(message)'")
+                Attachment.record(checked.file, named: "\(tc.label) '\(message)'.bend")
+                Issue.record("\(tc.label) '\(message)': Bend gave no answer within the time limit, so the steps were not checked, with grammar: \(tc.grammar)")
+            case .agree, .differ:
+                Issue.record("\(tc.label) '\(message)': unexpected report \(checked.report)")
+            }
+        }
+        Attachment.record(lines.joined(separator: "\n") + "\n", named: "bend steps report.txt")
     }
 
     /// The same messages after `Oracle.disambiguate()`. These grammars carry no annotations, so
@@ -616,6 +682,8 @@ struct BendCheck {
                 if oracle {
                     #expect(extra.isEmpty, "\(tc.label) '\(message)': the Oracle leaves dead wood \(extra) with grammar: \(tc.grammar)")
                 }
+            case .closed, .open, .unchecked:
+                Issue.record("\(tc.label) '\(message)': unexpected report \(checked.report)")
             }
         }
         Attachment.record(lines.joined(separator: "\n") + "\n", named: extents ? "bend extent report.txt" : guards ? "bend guard report.txt" : prefer ? "bend prefer report.txt" : oracle ? "bend oracle report.txt" : "bend report.txt")

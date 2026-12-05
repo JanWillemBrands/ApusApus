@@ -113,9 +113,21 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `PREDICT_EX.bend` | The predicting parser on examples, including a production predicted only by FOLLOW; the LL(1) parser's set is exactly the tree's steps where the plain parser has dead wood, and a grammar that is not LL(1) gets no answer |
 | `VIEW.bend` | A GLL state is a view of its steps: descriptors, clusters, return edges and pops read off a set of steps (clusters grown, not trusted), and the step check `checkedSteps` / `checkWith`: the view passes the closedness check |
 | `PROOF_VIEW.bend` | A set of steps that passes the step check, however computed, misses no step of any parse tree: `steps_every_parse_step` (PROOF_GLL's walk on the view) |
-| `LAZY.bend` | The lazy parser (LazyCNP.md): GLL with prediction, each descriptor run in place while the grammar is deterministic (tokens without descriptors, single-production calls without cluster or return edge), the open calls turned into clusters at a split; not trusted: `lazySteps` hands out its steps when they pass the step check, else the predicting parser's |
-| `PROOF_LAZY.bend` | The lazy parser misses nothing, always answers, and saves work: `lazy_every_parse_step`, `lazy_answers` (from the step check with closed tables, and from the predicting parser's laws), `lazy_saves_work` (PROOF_SUPPORT's proof with the lazy parser's run) |
-| `LAZY_EX.bend` | The step check accepts the plain engine's steps and refuses them with one missing; on eight grammars the lazy parser hands out the predicting engine's steps without falling back; on an LL(1) list of 8 tokens 1 descriptor and 1 cluster against 27 and 10; the lazy parser's state is supported and within the plain engine's |
+| `LAZY.bend` | The lazy parser (LazyCNP.md): GLL with prediction, each descriptor run in place while the grammar is deterministic (tokens without descriptors, single-production calls without cluster or return edge), the open calls turned into clusters at a split; tinyGLL's frontier (a path goes fast only beyond where earlier paths did) and the empty stamp (a call that read nothing returns as stamped when called there again); `lazySteps` hands out the finished run's steps, with no step check and no fallback |
+| `PROOF_LAZY.bend` | The lazy parser misses nothing when it answers (`lazy_every_parse_step`, from `lazy_complete` with closed tables), always answers with enough fuel (`lazy_parser_answers`, from `lazy_finishes` and `tables_closed`), and saves work when its state is supported (`lazy_saves_work`, PROOF_SUPPORT's proof with the lazy parser's run) |
+| `LAZY_LOG.bend` | The lazy engine with a ghost log (every item visited with the calls open above it, every stamp) and the eight checks P1–P8 on the log (LazyCNP.md, section 8, item 4) |
+| `PROOF_LAZY_WALK.bend` | A finished run whose log passes the eight checks, with the start a cluster, holds every step of every admitted parse tree: `lazy_walk_complete` |
+| `PROOF_LAZY_RUN.bend` | The logged run (LAZY_LOG.bend) is the lazy run step for step (`run_sim`); how the log's rules survive new events and a grown state |
+| `PROOF_LAZY_STATE.bend` | What each engine operation keeps: PROOF_RUN's state invariant without its closure parts, for a step, a pop, a call by GLL and registering the open path (`step_ok`, `leave_ok`, `call_ok`, `openup_ok`) |
+| `PROOF_LAZY_INV.bend` | The inline run keeps the log's invariant (ghost ids, the calls open on the stack); whenever the logged run finishes its log passes the eight checks (`run_ok`, `lazy_checks`), so lazy CNP is complete: `lazy_complete` |
+| `BUDGET.bend` | The lazy parser's budget: `depthBound`, the fuel one run in place needs at most (3 + 3R + (3R + 3) per (production, position) pair, R the longest right side), and `isDone` |
+| `PROOF_BUDGET.bend` | The lazy parser always finishes within a polynomial budget (`lazy_finishes`): one run in place is never cut when its fuel is at least a potential that every transition lowers (`item_ends`: items left, plus 3R + 3 per pair not yet covered by an open call, a stamp or the position), so every descriptor's run ends within `depthBound` (`run_inline_ends`); every run keeps descriptors, edges and pops within bounds and never raises the measure (`inline_good`), so the loop ends within 1 + \|univ\| rounds (`run_done`) |
+| `LAZY_EX.bend` | The step check accepts the plain engine's steps and refuses them with one missing; on eight grammars the lazy parser hands out the predicting engine's steps without falling back; on an LL(1) list of 8 tokens 1 descriptor and 1 cluster against 27 and 10; the lazy parser's state is supported and within the plain engine's; the empty chain `S = A1 A1 . … = ε` needs no fallback (`chain_no_fallback`, which the engine without the stamp fails) |
+| `NEED.bend` | Seeding by need (LazyCNP.md, section 8, item 6b): a call starts the productions its caller's need admits (`NPred`, `byNeedOf`: predict sets, and FIRST sets for a caller that must read something); the check that asks every return edge's seeds by its need (`closedByNeed`), the view of a set of steps by need and its check (`checkBy`, `checkByTables`); and GLL seeding by need (`parseBy`), checked, not trusted |
+| `PROOF_NEED.bend` | A state closed by need has every step of every parse tree its predictor admits by need (the walk of PROOF_GLL with seeds from the return edges), the predictor from the tables admits every parse tree by need (FIRST for a caller that must read something, `first_in`), so a set of steps passing the check by need misses nothing: `need_every_parse_step` |
+| `NEED_EX.bend` | `< ( d \| ε ) >` towards LL(1): GLL seeding by need makes 18 descriptors where the predicting engine makes 27; its steps pass the check by need and hold the exact steps; the check that ignores needs refuses them |
+| `STEPCHECK.bend` | Swift Apus's own steps checked, not recomputed (LazyCNP.md, section 8, item 7): Swift's steps mapped to the core (`fromSwift`), the steps Swift does not record (shapes, E, a round's non-link dots) completed untrusted, then the check by need; `stepsReport` says Closed, or Open with the steps the GLL rules ask for and Swift lacks, in Swift's slots. Used by `BendCheck.stepsPassTheCheck` |
+| `STEPCHECK_EX.bend` | Swift's steps of a loop pass the check; with one dropped, the report names it |
 | `COVER.bend` | Covers (Gray and Harrison, JACM 1972; Nijholt, LNCS 93, 1980; LazyCNP.md, section 9 item 9), stated on parse steps: a grammar F covers G when every parse tree of G has one of F whose steps, carried back by a map, include its steps. The map (`StepMap`: rules Same, AtStart, Through, Joined, Rooted, RootedHead) and `lift`; the primitives as grammar functions with their maps: `inline` (a leading nonterminal), `abstract` (left factoring, a new nonterminal), `group` (X = B, B = the alternates) and `loop` (X = B \| X R as X = B L, L = R L \| ε; a round's steps find the start of its X through the roots, `rootsAfter`); `leftLoop` is group, abstract on the leading X, and loop. A removed production keeps its place with a dead left side. A factoring as data (`Prim`, `grammarOf`, `chainOf`) and its checks (`okPrims`) |
 | `PROOF_COVER.bend` | The map is monotone (the roots too); covers compose and carry every parse step back, also from the step check and the lazy parser: `covers_chain`, `cover_every_parse_step`, `lazy_cover_every_parse_step` |
 | `PROOF_INLINE.bend` | Inline is a cover (`inline_covers`): each node of p, X = Y γ, with its first child a node of Y's production q, maps to one node of the new production \|G\| + q; the mapped tree reads the same input in F, and its steps carried back by the inline's rules include the G tree's steps; `inline_is`: `inline` returns that grammar and map |
@@ -306,6 +318,24 @@ universe, the checked, pruned, exact and predicting parsers and the oracles alwa
 their sets (`checked_always_answers`, `exact_parser_answers`, `predicted_parser_answers`,
 `oracle_answers`, `chosen_answers`, `extent_answers`). Fuel is only a bound: every loop stops
 when it is done.
+
+**No fallbacks, and answers proven from the algorithm.** No algorithm hands out another
+algorithm's answer when its own fails, and every answer law is proven from the algorithm's own
+run (the engine's invariant, `engine_closed`), never from a check passing. A meaning law alone
+is not evidence that an algorithm is right: it holds just as well for an algorithm whose check
+always fails. So an algorithm whose answer law is open says so: its laws are marked
+CONDITIONAL in `LAWS.bend`, with the runtime check they rest on. Open now (2026-12-05):
+
+| Law | Rests on | Missing answer law |
+|---|---|---|
+| `predict_saves_work` | `Sup.supportedState` | the predicting run is always supported |
+| `lazy_saves_work` | `Lz.supportedState` | the lazy run is always supported |
+| `ll1_no_dead_wood` | `ll1Steps`' support check | `ll1Steps` always answers on an LL(1) grammar |
+
+The lazy parser fell back on the predicting parser until 2026-12-04, so `lazy_answers` was
+proven without lazy CNP being right; the fallback and that law were removed. Since 2026-12-05
+the lazy parser has no step check either: `lazy_complete` is proven from its run, and
+`lazy_parser_answers` from `lazy_finishes`.
 
 For the comparisons with Swift Apus (`COMPARE.bend`) this means a case always gets an answer;
 only the time limit of a test run can leave one uncompared, and `BendCheck` and

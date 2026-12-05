@@ -11,12 +11,15 @@ import ./PROOF_EXTENT_ANSWERS.bend as ProofExtentAnswers
 import ./PROOF_FACTOR.bend as ProofFactor
 import ./PROOF_GROUP.bend as ProofGroup
 import ./PROOF_LOOP.bend as ProofLoop
+import ./PROOF_NEED.bend as ProofNeed
 import ./PROOF_FOUND.bend as ProofFound
 import ./PROOF_GLL.bend as ProofGll
 import ./PROOF_GROUND.bend as ProofGround
 import ./PROOF_GROW.bend as ProofGrow
 import ./PROOF_GUARD.bend as ProofGuard
 import ./PROOF_LAZY.bend as ProofLazy
+import ./PROOF_BUDGET.bend as ProofBudget
+import ./PROOF_LAZY_INV.bend as ProofLazyInv
 import ./PROOF_COVER.bend as ProofCover
 import ./PROOF_INLINE.bend as ProofInline
 import ./PROOF_ABSTRACT.bend as ProofAbstract
@@ -79,8 +82,17 @@ import ./PROOF_WSOUND.bend as ProofWsound
 #   Steps and the lazy parser
 #     PROOF_VIEW     a closed set of steps, however computed, misses no step of any parse tree:
 #                    steps_every_parse_step
+#     PROOF_LAZY_INV lazy CNP is complete: its finished state holds every step of every
+#                    admitted parse tree, with no step check: lazy_complete (with PROOF_LAZY_RUN,
+#                    PROOF_LAZY_STATE, PROOF_LAZY_WALK)
 #     PROOF_LAZY   the lazy parser misses no step of any parse tree, always answers, and
-#                    saves work: lazy_every_parse_step, lazy_answers, lazy_saves_work
+#                    saves work when supported: lazy_every_parse_step, lazy_parser_answers,
+#                    lazy_saves_work
+#     PROOF_BUDGET   the lazy parser always finishes within a polynomial budget: every run in
+#                    place within `depthBound`, the loop within 1 + |univ|: lazy_finishes
+#   Seeding by need
+#     PROOF_NEED     a set of steps passing the check by need misses no step of any parse tree:
+#                    need_every_parse_step
 #   Covers
 #     PROOF_COVER    covers compose and carry every parse step back, also from the lazy
 #                    parser: covers_chain, cover_every_parse_step, lazy_cover_every_parse_step
@@ -165,8 +177,14 @@ def Laws.steps_every_parse_step(fuel, grammar, start, input, steps, set, got):
 def Laws.lazy_every_parse_step(fuel, grammar, start, input, set, got):
   ProofLazy.lazy_every_parse_step(fuel, grammar, start, input, set, got)
 
-def Laws.lazy_answers(grammar, start, input):
-  ProofLazy.lazy_answers(grammar, start, input)
+def Laws.lazy_complete(tree, fuel, pred, g, start, input, t, e, rr, ad):
+  ProofLazyInv.lazy_complete(tree, fuel, pred, g, start, input, t, e, rr, ad)
+
+def Laws.lazy_parser_answers(fuel, grammar, start, input, hu, hd, ht):
+  ProofLazy.lazy_parser_answers(fuel, grammar, start, input, hu, hd, ht)
+
+def Laws.lazy_finishes(fuel, pred, g, start, input, hu, hd):
+  ProofBudget.lazy_finishes(fuel, pred, g, start, input, hu, hd)
 
 def Laws.lazy_saves_work(fuelPlain, fuelOther, pr, grammar, start, input, plain, other, gotPlain, gotOther):
   ProofLazy.lazy_saves_work(fuelPlain, fuelOther, pr, grammar, start, input, plain, other, gotPlain, gotOther)
@@ -206,3 +224,6 @@ def Laws.group_covers(g, start, x, p0, rest, b, dead, hs):
 
 def Laws.loop_covers(g, start, x, pb, pr, l, dead, ok):
   ProofLoop.loop_covers(g, start, x, pb, pr, l, dead, ok)
+
+def Laws.need_every_parse_step(fuel, grammar, start, input, steps, set, got):
+  ProofNeed.need_every_parse_step(fuel, grammar, start, input, steps, set, got)

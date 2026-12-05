@@ -11,8 +11,9 @@ import Foundation
 // one alternate fits and no cluster exists, a call runs in place, as in plain recursive descent,
 // on a cluster that is not registered; at a split the open calls of the current path are
 // registered, and are then the clusters CNP would have made. A path goes fast only beyond the
-// frontier, so no call runs fast on two paths, and lazy CNP never does more than about twice
-// CNP's work (LazyCNP.md, section 6: the bound).
+// frontier, so no call runs fast on two paths; a call that read nothing is stamped, so none runs
+// fast twice on one path. So lazy CNP never does more than about twice CNP's work (LazyCNP.md,
+// section 6: the bound).
 
 nonisolated final class LazyCNP: Parser {
 
@@ -23,6 +24,19 @@ nonisolated final class LazyCNP: Parser {
     // started: a path may go fast only beyond it, so no call is run in fast mode by two paths.
     private var frontier = -1
     private var priorFrontier = -1
+
+    // Per definition: where a fast run of it last read nothing, and the port it returned at. On
+    // one path a call comes back at a position only after reading nothing, so a second call there
+    // reuses the first one's return instead of running again. A stamp at or below the prior
+    // frontier is never read: no path goes fast there, so each stamp read is the current path's.
+    private var emptyAt: [Int] = []
+    private var emptyPort: [Int] = []
+
+    override func parsePreparedInput() throws {
+        emptyAt = Array(repeating: -1, count: nodeCount)
+        emptyPort = Array(repeating: 0, count: nodeCount)
+        try super.parsePreparedInput()
+    }
 
     // MARK: enter and leave
 
@@ -47,6 +61,13 @@ nonisolated final class LazyCNP: Parser {
         let hasCluster = j <= watermark && crf[clusterKey] != nil
         var fitting: FittingAlternates? // kept for the new cluster when the call cannot go fast
         if j > priorFrontier && !hasCluster && !recursiveWithoutConsuming(definition, at: j, above: caller) {
+            // Already run fast here on this path, reading nothing: return as it did.
+            if need.acceptsEmpty && emptyAt[definition.number] == j {
+                let port = emptyPort[definition.number]
+                addYield(to: occurrence.returnOrigins(port), i: caller.start, k: j, j: j)
+                cL = occurrence.next(after: port)
+                return true
+            }
             fitting = fittingAlternates(of: definition, at: j, need: need)
             if let sole = fitting?.first, fitting?.remainder == nil {
                 let cluster = ParseCluster(definition, at: j, seeded: need)
@@ -96,6 +117,10 @@ nonisolated final class LazyCNP: Parser {
         // Fast mode: an unregistered cluster has one caller, so return to it directly.
         if case .privatePath(let edge) = cC.state {
             guard edge.need.accepts(start: cU, end: cI) else { return false }
+            if cU == cI {
+                emptyAt[cC.definition.number] = cI
+                emptyPort[cC.definition.number] = port
+            }
             addYield(to: edge.slot.returnOrigins(port), i: edge.index, k: cU, j: cI)
             cC = edge.caller
             cL = edge.slot.next(after: port)

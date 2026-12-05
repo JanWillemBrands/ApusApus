@@ -16,9 +16,15 @@ import ./SUPPORT.bend as Sup
 # this position: left recursion), the open calls become clusters with one return edge each,
 # and GLL calls the nonterminal as usual: a split.
 #
-# The engine is not trusted, and needs no proof of its own: what it hands out are its steps,
-# checked closed by VIEW.bend. When they do not pass (an inline run that ran out of fuel, or a
-# fault), the predicting parser answers instead.
+# Two rules bound the work (LazyCNP.md, section 6, the bound), as in tinyGLL's LazyCNP.swift:
+# - the frontier: a path goes fast only beyond the positions earlier paths went fast at, so no
+#   call runs fast on two paths;
+# - the empty stamp: a call run in place that returned having read nothing is stamped with its
+#   position, and a second call there returns as it did, so no call runs fast twice on one path.
+#
+# What it hands out are its steps, checked closed by VIEW.bend; when they do not pass it gives
+# no answer. That it always answers (with enough fuel it finishes, `lazy_finishes`; its steps
+# always pass) is the open answer law, LazyCNP.md, section 8, item 4.
 
 # A call made in place: nonterminal x called at `start` for the caller `edge`.
 type Open is Data:
@@ -29,10 +35,34 @@ type Open is Data:
 type Next is Data:
   Item{item: Maybe<&2, Core.Sym>}           # look at the item after the dot
   Token{ok: Bool}                           # the item is a token: does it match the input?
-  Call{x: Nat, only: Maybe<&2, Nat>}        # call x: in place with production p, or by GLL
+  Call{x: Nat, only: Maybe<&2, Nat>, hit: Bool}  # call x: in place with production p (or as stamped), or by GLL
   Return{ok: Bool, kc: Nat}                 # back in the caller: does the occurrence's need hold?
 
+# A call of x at `at` that ran in place and returned having read nothing.
+type Stamp is Data:
+  Stamp{x: Nat, at: Nat}
+
+# The state of a run: the frontier (one more than the highest position a call ran fast at, 0 for
+# none), the stamps, and the GLL state; or Cut, an inline run out of fuel.
+type Lazy is Data:
+  Lazy{frontier: Nat, stamps: +List<Stamp>, state: Gll.GState}
+  Cut{state: Gll.GState}
+
 # ======== THE DECISION AT A CALL ========
+
+def stamped(+x: Nat, +i: Nat, ss: +List<Stamp>) -> Bool:
+  match ss:
+    case Nil{}:
+      False{}
+    case Con{Stamp{+y, +j}, rest}:
+      Bool.or(Bool.and(Nat.is_eq(x, y), Nat.is_eq(i, j)), stamped(x, i, rest))
+
+def stampIf(b: Bool, +x: Nat, +i: Nat, ss: +List<Stamp>) -> +List<Stamp>:
+  match b:
+    case True{}:
+      Stamp{x, i} <> ss
+    case False{}:
+      ss
 
 def openAt(+x: Nat, +i: Nat, opens: +List<Open>) -> Bool:
   match opens:
@@ -55,9 +85,10 @@ def onlyIf(blocked: Bool, +ds: +List<Gll.Desc>) -> Maybe<&2, Nat>:
     case False{}:
       onlyOne(ds)
 
-# The production to run x with in place, if the call may go fast.
-def only(+pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, +x: Nat, +i: Nat, +opens: +List<Open>, +s: Gll.GState) -> Maybe<&2, Nat>:
-  onlyIf(Bool.or(Gll.keyIn(Gll.CKey{x, i}, Check.clustersOf(s)), openAt(x, i, opens)), Gll.productionsOf(grammar, pred, Core.tokAt(input, i), x, 0n, i))
+# The production to run x with in place, if the call may go fast: beyond the prior frontier
+# `pf` (one more than the highest position earlier paths went fast at), no cluster, not open.
+def only(+pf: Nat, +pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, +x: Nat, +i: Nat, +opens: +List<Open>, +s: Gll.GState) -> Maybe<&2, Nat>:
+  onlyIf(Bool.or(Bool.not(Nat.is_le(pf, i)), Bool.or(Gll.keyIn(Gll.CKey{x, i}, Check.clustersOf(s)), openAt(x, i, opens))), Gll.productionsOf(grammar, pred, Core.tokAt(input, i), x, 0n, i))
 
 # ======== A SPLIT ========
 
@@ -77,46 +108,53 @@ def openUp(opens: +List<Open>, s: Gll.GState) -> Gll.GState:
 # ======== THE INLINE RUN ========
 
 # Run production q from item d, inside a node that started at k, at position i. Out of fuel,
-# the run stops: its steps are then incomplete, and the check refuses them.
-def inline(fuel: Nat, next: Next, opens: +List<Open>, +pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, +q: Nat, +d: Nat, +k: Nat, +i: Nat, +s: Gll.GState) -> Gll.GState:
+# the run is cut, and the whole parse with it (`run`). `pf` is the frontier
+# when the path started, `fr` the frontier now.
+def inline(fuel: Nat, next: Next, opens: +List<Open>, +pf: Nat, +fr: Nat, +ss: +List<Stamp>, +pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, +q: Nat, +d: Nat, +k: Nat, +i: Nat, +s: Gll.GState) -> Lazy:
   match fuel next opens:
     case 0n _ _:
-      s
+      Cut{s}
     case 1n+f Item{Some{Core.Terminal{+t}}} _:
-      inline(f, Token{Core.tokIs(Core.tokAt(input, i), t)}, opens, pred, grammar, input, q, d, k, i, s)
+      inline(f, Token{Core.tokIs(Core.tokAt(input, i), t)}, opens, pf, fr, ss, pred, grammar, input, q, d, k, i, s)
     case 1n+f Item{Some{Core.Nonterminal{+x, need}}} +os:
-      inline(f, Call{x, only(pred, grammar, input, x, i, os, s)}, os, pred, grammar, input, q, d, k, i, s)
+      inline(f, Call{x, only(pf, pred, grammar, input, x, i, os, s), stamped(x, i, ss)}, os, pf, fr, ss, pred, grammar, input, q, d, k, i, s)
     case 1n+f Item{None{}} Nil{}:
-      Gll.leave(grammar, Gll.CKey{Gll.lhsOf(grammar, q), k}, i, Gll.emptyIf(d, q, k, i, s))
+      Lazy{fr, ss, Gll.leave(grammar, Gll.CKey{Gll.lhsOf(grammar, q), k}, i, Gll.emptyIf(d, q, k, i, s))}
     case 1n+f Item{None{}} Con{Open{+x, +start, Gll.Edge{+cq, +cd, +ck}}, rest}:
-      inline(f, Return{Gll.needHolds(Gll.needAt(grammar, cq, cd), start, i), start}, rest, pred, grammar, input, cq, cd, ck, i, Gll.emptyIf(d, q, k, i, s))
+      +ok = {Gll.needHolds(Gll.needAt(grammar, cq, cd), start, i) : Bool}
+      inline(f, Return{ok, start}, rest, pf, fr, stampIf(Bool.and(ok, Nat.is_eq(start, i)), x, start, ss), pred, grammar, input, cq, cd, ck, i, Gll.emptyIf(d, q, k, i, s))
     case 1n+f Token{True{}} _:
-      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, q), 1n+d)}, opens, pred, grammar, input, q, 1n+d, k, 1n+i, Gll.withStep(Core.Bsr{q, 1n+d, k, i, 1n+i}, s))
+      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, q), 1n+d)}, opens, pf, fr, ss, pred, grammar, input, q, 1n+d, k, 1n+i, Gll.withStep(Core.Bsr{q, 1n+d, k, i, 1n+i}, s))
     case 1n+f Token{False{}} _:
-      s
-    case 1n+f Call{+x, Some{+p}} _:
-      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, p), 0n)}, Open{x, i, Gll.Edge{q, d, k}} <> opens, pred, grammar, input, p, 0n, i, i, s)
-    case 1n+f Call{+x, None{}} _:
-      Gll.call(pred, grammar, input, x, i, Gll.Edge{q, d, k}, openUp(opens, s))
+      Lazy{fr, ss, s}
+    case 1n+f Call{+x, Some{+p}, True{}} _:
+      inline(f, Return{Gll.needHolds(Gll.needAt(grammar, q, d), i, i), i}, opens, pf, fr, ss, pred, grammar, input, q, d, k, i, s)
+    case 1n+f Call{+x, Some{+p}, False{}} _:
+      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, p), 0n)}, Open{x, i, Gll.Edge{q, d, k}} <> opens, pf, Nat.max(fr, 1n+i), ss, pred, grammar, input, p, 0n, i, i, s)
+    case 1n+f Call{+x, None{}, hit} _:
+      Lazy{fr, ss, Gll.call(pred, grammar, input, x, i, Gll.Edge{q, d, k}, openUp(opens, s))}
     case 1n+f Return{True{}, +kc} _:
-      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, q), 1n+d)}, opens, pred, grammar, input, q, 1n+d, k, i, Gll.withStep(Core.Bsr{q, 1n+d, k, kc, i}, s))
+      inline(f, Item{Gll.nthSym(Core.rhsOf(grammar, q), 1n+d)}, opens, pf, fr, ss, pred, grammar, input, q, 1n+d, k, i, Gll.withStep(Core.Bsr{q, 1n+d, k, kc, i}, s))
     case 1n+f Return{False{}, kc} _:
-      s
+      Lazy{fr, ss, s}
 
 # ======== THE LOOP ========
 
-# GLL's worklist loop, each descriptor run in place (with `depth` fuel per run).
-def run(fuel: Nat, +depth: Nat, +pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, s: Gll.GState) -> Gll.GRun:
-  match fuel s:
-    case 0n _:
+# GLL's worklist loop, each descriptor run in place (with `depth` fuel per run); a descriptor
+# starts a path, with the frontier as it is then.
+def run(fuel: Nat, +depth: Nat, +pred: Gll.Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, r: Lazy) -> Gll.GRun:
+  match fuel r:
+    case 0n Lazy{fr, ss, s}:
       Gll.OutOfFuel{s}
-    case 1n+f Gll.GState{seen, Nil{}, cs, rs, ps, ys}:
+    case _ Cut{s}:
+      Gll.OutOfFuel{s}
+    case 1n+f Lazy{fr, ss, Gll.GState{seen, Nil{}, cs, rs, ps, ys}}:
       Gll.GDone{Gll.GState{seen, [], cs, rs, ps, ys}}
-    case 1n+f Gll.GState{seen, Con{Gll.Desc{+q, +d, +k, +i}, rest}, cs, rs, ps, ys}:
-      run(f, depth, pred, grammar, input, inline(depth, Item{Gll.nthSym(Core.rhsOf(grammar, q), d)}, [], pred, grammar, input, q, d, k, i, Gll.GState{seen, rest, cs, rs, ps, ys}))
+    case 1n+f Lazy{+fr, ss, Gll.GState{seen, Con{Gll.Desc{+q, +d, +k, +i}, rest}, cs, rs, ps, ys}}:
+      run(f, depth, pred, grammar, input, inline(depth, Item{Gll.nthSym(Core.rhsOf(grammar, q), d)}, [], fr, fr, ss, pred, grammar, input, q, d, k, i, Gll.GState{seen, rest, cs, rs, ps, ys}))
 
 def parseWith(+fuel: Nat, +pred: Gll.Pred, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Gll.GRun:
-  run(fuel, fuel, pred, grammar, input, Gll.withDescs(Gll.productionsOf(grammar, pred, Core.tokAt(input, 0n), start, 0n, 0n), Gll.GState{[], [], [Gll.CKey{start, 0n}], [], [], []}))
+  run(fuel, fuel, pred, grammar, input, Lazy{0n, [], Gll.withDescs(Gll.productionsOf(grammar, pred, Core.tokAt(input, 0n), start, 0n, 0n), Gll.GState{[], [], [Gll.CKey{start, 0n}], [], [], []})})
 
 def runSteps(r: Gll.GRun) -> +List<Core.Bsr>:
   match r:
@@ -125,36 +163,34 @@ def runSteps(r: Gll.GRun) -> +List<Core.Bsr>:
     case Gll.OutOfFuel{s}:
       Check.stepsOf(s)
 
-# ======== THE CHECKED LAZY PARSER ========
+# ======== THE LAZY PARSER ========
+
+# The steps of a finished run; a run out of fuel gives none.
+def lazyDone(r: Gll.GRun) -> Maybe<&2, +List<Core.Bsr>>:
+  match r:
+    case Gll.GDone{+s}:
+      Some{Check.stepsOf(s)}
+    case Gll.OutOfFuel{s}:
+      None{}
 
 def lazyPick(ok: Bool, +fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +sets: +List<+List<Maybe<&2, Nat>>>) -> Maybe<&2, +List<Core.Bsr>>:
   match ok:
     case True{}:
-      View.checkWith(fuel, Gll.Allowed{sets}, grammar, start, input, runSteps(parseWith(fuel, Gll.Allowed{sets}, grammar, start, input)))
+      lazyDone(parseWith(fuel, Gll.Allowed{sets}, grammar, start, input))
     case False{}:
       None{}
 
 def lazyWith(+fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +nulls: +List<Nat>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>) -> Maybe<&2, +List<Core.Bsr>>:
   lazyPick(Pr.tablesClosed(grammar, start, nulls, firsts, follows), fuel, grammar, start, input, Pr.predictSets(grammar, firsts, follows, nulls))
 
-# The lazy parser's steps, handed out only when the tables are closed and the steps pass the check.
-def checkedLazy(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
+# THE LAZY PARSER: the LL(1) tables, then lazy CNP with them, and the steps it finishes with.
+# There is no step check and no fallback: `lazy_complete` proves its steps hold every parse
+# tree's, and `lazy_parser_answers` that it answers with enough fuel (LazyCNP.md, section 8, item 4).
+def lazySteps(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
   +f = fuel
   +nulls = Sets.growNulls(f, grammar, [])
   +firsts = T.growFirsts(f, grammar, nulls, [])
   lazyWith(f, grammar, start, input, nulls, firsts, T.growFollows(f, grammar, firsts, nulls, [T.FollowFact{start, None{}}]))
-
-def orPredicted(m: Maybe<&2, +List<Core.Bsr>>, +fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
-  match m:
-    case Some{+set}:
-      Some{set}
-    case None{}:
-      Pr.predictedSteps(fuel, grammar, start, input)
-
-# THE LAZY PARSER: the checked lazy parser, or else the predicting parser.
-def lazySteps(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
-  +f = fuel
-  orPredicted(checkedLazy(f, grammar, start, input), f, grammar, start, input)
 
 # ======== THE WORK IT DOES ========
 

@@ -340,6 +340,19 @@ def follow_closed_at(g, p, y, firsts, follows, nulls, cfo, hl):
 
 # ======== A FIRST TOKEN IS IN FIRST ========
 
+# A node that reads a token is not under an occurrence that must read nothing, so the
+# occurrence's tokens are FIRST's.
+def by_need_in(need: Core.Need, +ts: +List<Nat>, +t: Nat, +n: Nat,
+  +nk: {Core.needOk(need, 1n+n) == True{} : Bool},
+  +h: {Sets.natIn(t, ts) == True{} : Bool}) -> {Sets.natIn(t, T.firstsByNeed(need, ts)) == True{} : Bool}:
+  match need:
+    case Core.Nothing{}:
+      Empty.absurd({Sets.natIn(t, []) == True{} : Bool}, Lemma.false_is_not_true(nk))
+    case Core.Anything{}:
+      h
+    case Core.Something{}:
+      h
+
 def first_node(w: +List<Nat>, +p: Nat, +cs: +List<Core.Tree>, +ts: +List<Core.Tree>, +y: Nat, +need: Core.Need, +rest: +List<Core.Sym>,
   +grammar: +List<Core.Production>, +firsts: +List<T.FirstFact>, +nulls: +List<Nat>, +t: Nat, +r: +List<Nat>,
   +cn: {Sets.nullsClosed(grammar, nulls) == True{} : Bool},
@@ -359,7 +372,7 @@ def first_node(w: +List<Nat>, +p: Nat, +cs: +List<Core.Tree>, +ts: +List<Core.Tr
       +zh = Equal.cong(+List<Nat>, +List<Nat>, v => List.append(&2, Nat, v, []), Core.leaves(cs), [], ew)
       +one = Lemma.and_true_intro(Bool.and(Bool.and(Core.lhsIs(grammar, p, y), Core.needOk(need, Core.width(Core.Node{p, cs}))), Core.fits(cs, grammar, Core.rhsOf(grammar, p))), True{}, hd, {==})
       +sn = Lemma.and_true_left(Sets.itemNull(s, nulls), True{}, Rule.zero_nulls([Core.Node{p, cs}], [s], grammar, nulls, cn, one, zh))
-      nat_in_join_right(T.firstsOf(y, firsts), T.natsIf(Sets.itemNull(s, nulls), T.firstOfItems(rest, firsts, nulls)), t,
+      nat_in_join_right(T.firstsByNeed(need, T.firstsOf(y, firsts)), T.natsIf(Sets.itemNull(s, nulls), T.firstOfItems(rest, firsts, nulls)), t,
         nats_if_true(Sets.itemNull(s, nulls), T.firstOfItems(rest, firsts, nulls), t, sn, inTs(e2)))
     case Con{+t2, +r2}:
       +e2 = Equal.trans(+List<Nat>, t2 <> List.append(&2, Nat, r2, Core.leaves(ts)), List.append(&2, Nat, Core.leaves(cs), Core.leaves(ts)), t <> r,
@@ -368,7 +381,12 @@ def first_node(w: +List<Nat>, +p: Nat, +cs: +List<Core.Tree>, +ts: +List<Core.Tr
       +in2 = nat_all_member(T.firstOfItems(Core.rhsOf(grammar, p), firsts, nulls), T.firstsOf(y, firsts), t2, first_closed_at(grammar, p, y, firsts, nulls, cf, hl), inCs(t2, r2, ew))
       +inT = {(%same : {Sets.natIn(_, T.firstsOf(y, firsts)) == True{} : Bool}
         in2) : {Sets.natIn(t, T.firstsOf(y, firsts)) == True{} : Bool}}
-      nat_in_join_left(T.firstsOf(y, firsts), T.natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, firsts, nulls)), t, inT)
+      +nk = Lemma.and_true_right_side(Core.lhsIs(grammar, p, y), Core.needOk(need, Core.width(Core.Node{p, cs})),
+        Lemma.and_true_left(Bool.and(Core.lhsIs(grammar, p, y), Core.needOk(need, Core.width(Core.Node{p, cs}))), Core.fits(cs, grammar, Core.rhsOf(grammar, p)), hd))
+      +nk2 = Equal.trans(Bool, Core.needOk(need, List.length(&2, Nat, List.append(&2, Nat, t2 <> r2, []))), Core.needOk(need, Core.width(Core.Node{p, cs})), True{},
+        Equal.cong(+List<Nat>, Bool, v => Core.needOk(need, List.length(&2, Nat, List.append(&2, Nat, v, []))), t2 <> r2, Core.leaves(cs), Equal.sym(+List<Nat>, Core.leaves(cs), t2 <> r2, ew)), nk)
+      nat_in_join_left(T.firstsByNeed(need, T.firstsOf(y, firsts)), T.natsIf(Sets.itemNull(Core.Nonterminal{y, need}, nulls), T.firstOfItems(rest, firsts, nulls)), t,
+        by_need_in(need, T.firstsOf(y, firsts), t, List.length(&2, Nat, List.append(&2, Nat, r2, [])), nk2, inT))
 
 law first_in:
   for fs: +List<Core.Tree>
