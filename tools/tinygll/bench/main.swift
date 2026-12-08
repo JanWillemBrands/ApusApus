@@ -82,11 +82,11 @@ let cases: [(suite: String, grammar: String, input: String)] = {
     }
     for n in [20, 40, 80] { c.append(("L6 { a | a a } (ambiguous)", "S = { a | a a } .", times("a", n))) }
     for n in [10, 20, 30] { c.append(("L7 S S S (ambiguous)", "S = b | S S | S S S .", times("b", n))) }
-    // The bound (LazyCNP.md, section 6): n clusters call E at one position; without the fast
+    // The bound (LazyCNP.md, section 4): n clusters call E at one position; without the fast
     // frontier lazy CNP reruns E for each of them.
     let B = "S = a S | Z . Z = W E . W = a W | ε . E = c { d } ."
     for n in [400, 800] { c.append(("B shared E (the bound)", B, times("a", n) + "c" + times("d", n))) }
-    // The bound within one path (LazyCNP.md, section 6): S = A A . A = B B . … = ε, k levels.
+    // The bound within one path (LazyCNP.md, section 4): S = A A . A = B B . … = ε, k levels.
     // Each call comes back to the same position after reading nothing; without the empty stamp
     // lazy CNP runs 2^(k+1) − 2 calls fast (k = 16: 131,070) where CNP makes 3k + 1 descriptors.
     for k in [8, 16] {

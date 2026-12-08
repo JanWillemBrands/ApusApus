@@ -48,27 +48,3 @@ nonisolated(unsafe) var parseReports =
 nonisolated(unsafe) var traceLex =
     ProcessInfo.processInfo.environment["APUS_TRACE_LEX"] == "1"
 
-//func trace(_ items: Any..., terminator term: String = "") {
-//#if DEBUG
-//    if trace {
-//        for _ in 0..<traceIndent { print(" ", terminator: "")}
-//        items.forEach { print("\($0)", terminator: " ") }
-//        for item in items { print("\(item)", terminator: " ") }
-//        print(term)
-//    }
-//#endif
-//}
-
-/// Called by the trace macro expansion.
-/// The closure defers argument evaluation until the trace flag is checked.
-/// In release builds the body is empty; @inline(always) ensures the optimizer eliminates everything.
-//@inline(always)
-//func _traceImpl(_ items: () -> [Any], terminator factor: String = "") {
-//#if DEBUG
-//    if trace {
-//        for _ in 0..<traceIndent { print(" ", terminator: "") }
-//        for item in items() { print("\(item)", terminator: " ") }
-//        print(factor)
-//    }
-//#endif
-//}

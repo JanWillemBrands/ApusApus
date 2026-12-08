@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# bench.sh — the tinyGLL benchmark (LazyCNP.md, sections 6 and 9).
+# bench.sh — the tinyGLL benchmark (LazyCNP.md, section 4).
 #
 # Builds one tinyGLL engine with bench/main.swift (release, -O) and prints one line per case:
 # descriptors, clusters, return edges, yields and the median parse time of five runs.

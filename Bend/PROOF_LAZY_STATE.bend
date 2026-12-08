@@ -11,7 +11,7 @@ import ./PROOF_COUNT.bend as C
 import ./PROOF_RUN.bend as R
 import ./PROOF_LAZY_RUN.bend as LR
 
-# WHAT THE LAZY RUN'S STATE KEEPS (LazyCNP.md, section 8, item 4, stage 3). PROOF_RUN.bend's
+# WHAT THE LAZY RUN'S STATE KEEPS (LazyCNP.md, section 5). PROOF_RUN.bend's
 # invariant without its two closure parts (every cluster seeded, every queued descriptor done),
 # which lazy CNP keeps in its log instead; plus: every return edge's key is a cluster. Each
 # operation of the engine keeps it, and says what it adds.

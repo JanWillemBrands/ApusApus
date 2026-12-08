@@ -4,7 +4,7 @@ import ./GLL.bend as Gll
 import ./CHECK.bend as Check
 
 # A GLL STATE IS A VIEW OF ITS STEPS. Apart from the steps and the root, every fact of a GLL
-# state can be read off the steps (LazyCNP.md, section 8):
+# state can be read off the steps (LazyCNP.md, section 5):
 #
 #   descriptor (q, d, k, j), d ≥ 1     a step Bsr{q, d, k, _, j}
 #   descriptor (q, 0, i, i)            cluster (lhs q, i), and the predictor admits q there

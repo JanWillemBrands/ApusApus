@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import BitCollections
 
 // MARK: - LCNP source-position model
 //
@@ -38,7 +37,7 @@ struct LexMatch: Hashable {
 
 /// Key for the parser's `(pos, terminalID) → [LexMatch]` memoization table.
 /// Lex queries are pure given the input; the same (pos, terminalID) gets asked
-/// many times during a parse (viable iterates `firstBS`, descriptor re-entry
+/// many times during a parse (viable iterates `first`, descriptor re-entry
 /// revisits positions). Without this cache the per-terminal LCNP path would
 /// re-run pattern matching tens of thousands of times.
 struct LexCacheKey: Hashable {
@@ -322,19 +321,3 @@ extension String {
     }
 }
 
-extension CharPosition {
-    /// Locate the token index whose image starts at this position. Returns
-    /// `tokens.count` if `self` is at or past the end of `input`. Used only for
-    /// diagnostics (`recordMismatch`, AST/diagram builders) — the parse loop
-    /// never falls off a token boundary.
-    func tokenIndex(in tokens: [Token], input: String) -> Int {
-        if self >= input.endPosition { return tokens.count }
-        // Binary search by the image's start position.
-        var lo = 0, hi = tokens.count
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if input.position(of: tokens[mid].image.startIndex) < self { lo = mid + 1 } else { hi = mid }
-        }
-        return lo
-    }
-}

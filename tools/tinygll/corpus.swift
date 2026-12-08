@@ -11,7 +11,7 @@ import Foundation
 struct Case: Decodable { let file, label, grammar: String; let pass, fail: [String] }
 struct Corpus: Decodable { let cases: [Case] }
 
-// Grammars written for lazy CNP (LazyCNP.md, section 6): brackets, nullable bodies,
+// Grammars written for lazy CNP (LazyCNP.md, section 4): brackets, nullable bodies,
 // ambiguity, left recursion, nullable cycles, and mostly-LL(1) grammars with local ambiguity.
 let handMade = [
     "S = { a } .", "S = { a | ε } b .", "S = [ A ] b . A = a | ε .", "S = < A > . A = a | ε .",
@@ -23,7 +23,7 @@ let handMade = [
     "S = { T } . T = L | X . L = i k X . X = i Y s . Y = { p i } .",
     "S = { T } . T = P | Q . P = E x . Q = E y . E = i { p i } .",
     "S = { T } . T = A | B . A = i { p i } s . B = i { p i } s .",
-    // Left recursion as a loop (Factor.swift, LazyCNP.md section 10): two operators, ambiguity,
+    // Left recursion as a loop (Factor.swift, LazyCNP.md section 2): two operators, ambiguity,
     // rounds that share a prefix, a nullable base, a loop at a position other than 0, inlined
     // into another definition, inside a bracket, two loops joined at a fork, postfix chains;
     // and definitions that must stay as written (a tail that begins with a nonterminal, a cycle).

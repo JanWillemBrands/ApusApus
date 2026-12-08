@@ -2,7 +2,7 @@
 //  Factor.swift
 //  tinyGLL
 //
-//  Left factoring as a cover (LazyCNP.md, section 9, item 9).
+//  Left factoring as a cover (LazyCNP.md, section 2).
 //
 
 import Foundation
@@ -33,9 +33,10 @@ import Foundation
 // port's branch. H is an ordinary cluster, shared by all its callers.
 //
 // Left recursion runs as a loop in the cluster where its definition starts (LazyCNP.md,
-// section 10): X = β | X α runs as X = β LOOP, LOOP = FORK( on | DONE(X·) α LOOP ), the classic
-// removal of left recursion kept as a cover. Only when X has a base and every recursive
-// alternative goes on with a terminal; X is inlined elsewhere in this form too. Indirect left
+// section 2): X = β | X α runs as X = β LOOP, LOOP = FORK( on | DONE(X·) α LOOP ), the classic
+// removal of left recursion kept as a cover. Only when X has a base and no α can read nothing
+// (a round that reads nothing would run in place for ever); X is inlined elsewhere in this form
+// too. Indirect left
 // recursion is made direct first: leading nonterminals that lead back to X are substituted, each
 // with its DONE (Nijholt 1980, section 5.1).
 //
@@ -55,8 +56,8 @@ nonisolated extension Parser {
         case symbol(GrammarNode)
         case done(GrammarNode)
         case port(Int, GrammarNode)     // in a hidden call: the end of this nonterminal, at this port
-        case goOn(GrammarNode)          // the list goes on at a node made already: a loop (section 10)
-        case leftLoop(GrammarNode)      // the rounds of a left-recursive definition, here (section 10)
+        case goOn(GrammarNode)          // the list goes on at a node made already: a loop (LazyCNP.md, section 2)
+        case leftLoop(GrammarNode)      // the rounds of a left-recursive definition, here (LazyCNP.md, section 2)
     }
 
     /// Builds the factored copy of the grammar from `start` on; returns the copy of `start`. The
@@ -85,6 +86,28 @@ nonisolated extension Parser {
                 alt = a.alt
             }
             return result
+        }
+
+        // Which definitions as written can read nothing: the least fixpoint, from ε, [ ] and { }.
+        var nullable: Set<ObjectIdentifier> = []
+        func readsNothing(_ items: [Item]) -> Bool {
+            items.allSatisfy { item in
+                guard case .symbol(let node) = item else { return true }     // DONE, ports, loops
+                switch node.kind {
+                case .T: return false
+                case .N, .DO, .POS: return node.alt.map { nullable.contains(ObjectIdentifier($0)) } ?? false
+                default: return true                                         // ε, [ ], { }
+                }
+            }
+        }
+        var grew = true
+        while grew {
+            grew = false
+            for definition in allDefinitions where !nullable.contains(ObjectIdentifier(definition))
+                && alternates(of: definition).contains(where: readsNothing) {
+                nullable.insert(ObjectIdentifier(definition))
+                grew = true
+            }
         }
 
         // Items with the same key share a node: a terminal or ε by name, a call by its definition, a
@@ -138,14 +161,16 @@ nonisolated extension Parser {
         // An alternate with its leading nonterminal inlined, again and again; nil when that would
         // give more than inlineLimit alternates.
         // Direct left recursion, run as a loop in the cluster where the definition starts
-        // (LazyCNP.md, section 10):
+        // (LazyCNP.md, section 2):
         //     X = β | X α      runs as      X = β LOOP,   LOOP = FORK( on | DONE(X·) α LOOP )
         // where `on` is the END of X, or, where X is inlined, what follows the inlined X. Every
         // node of a left-recursive chain starts where X starts, at cU, so a round's yields get the
         // extents the grammar as written gives them; the DONE writes what the inner X's return
         // would have written: X's completion and the occurrence of the leading X. Only when X has
-        // a base β and every recursive alternative goes on with a terminal, so that every round
-        // reads something; otherwise nil, and X is used as written.
+        // a base β and no α is nullable, so that every round reads something; otherwise nil, and
+        // X is used as written. (Until 2026-12-07: only when α began with a terminal. Swift's
+        // postfix chain, `X = X ifConfigSameLine >s< postfixOperator`, never does; LazyCNP.md,
+        // section 6.)
         struct LeftRecursion { let bases: [[Item]]; let tails: [[Item]]; let leading: [GrammarNode] }
         var leftRecursions: [ObjectIdentifier: LeftRecursion?] = [:]
         func leftRecursion(of definition: GrammarNode) -> LeftRecursion? {
@@ -165,7 +190,7 @@ nonisolated extension Parser {
                     bases.append(items)
                     continue
                 }
-                guard items.count > 1, case .symbol(let next) = items[1], next.kind == .T else { eligible = false; break }
+                guard items.count > 1, !readsNothing(Array(items.dropFirst())) else { eligible = false; break }
                 leading.append(first)
                 tails.append(Array(items.dropFirst()))
             }

@@ -6,7 +6,6 @@
 //
 
 import OSLog
-import BitCollections
 
 // Internal sentinel strings for FIRST/FOLLOW sets and the symbol table:
 //   end-of-input:  "○" (WHITE CIRCLE U+25CB)
@@ -62,23 +61,22 @@ class Grammar {
     //   1..T     = terminals (assigned during grammar construction)
     //   T+1      = epsilon (ε) — a sentinel in first sets signalling nullability
     //
-    // GrammarNode.nameID mirrors terminal-like node names.
-    // Set<String> first/follow/ambiguous are mirrored by BitSet firstBS/followBS/ambiguousBS.
-    // The hot path then uses integer comparison and BitSet.contains() (O(1) bit test).
-    // Strings are retained for diagnostics, error messages, and diagram generation.
-    
+    // GrammarNode.nameID mirrors terminal-like node names. FIRST, FOLLOW and the other sets of
+    // terminals are `TerminalSet`s of these IDs, computed on IDs from the start; names are only for
+    // the grammar text and for printing (`names(of:)`).
+
     // the representation of the BNF empty production are:
     // in apus grammar specifications: the empty string "" or the epsilon character 'ε'
     // in canonical ebnf() or ebnfDot() output: 'ε' GREEK SMALL LETTER EPSILON U+03B5
-    // internally in FIRST and FOLLOW sets: "" (empty string)
+    // internally in FIRST and FOLLOW sets: `TerminalSet.hasEpsilon`
 
     // the representation of the end-of-input token: "○" (BLACK CIRCLE U+25CF), displayed as "$"
 
     /// Maps terminal name → integer ID. Initialised with "○" → 0 (EOS).
     var symbolToID: [String: Int] = ["○": 0]
 
-    /// The integer ID for the epsilon sentinel in first/follow BitSets.
-    /// Set by `finalizeSymbolTable()` after all terminals are registered.
+    /// The integer ID of the epsilon sentinel (the `nameID` of `.EPS` nodes; in a `TerminalSet`, ε
+    /// is `hasEpsilon`). Set by `finalizeSymbolTable()` after all terminals are registered.
     var epsilonID: Int!
 
     /// The integer ID for the end-of-string sentinel "○" token.
@@ -100,6 +98,18 @@ class Grammar {
     func finalizeSymbolTable() {
         epsilonID = symbolToID.count
         symbolToID[""] = epsilonID
+        symbolNames = Array(repeating: "", count: symbolToID.count)
+        for (name, id) in symbolToID { symbolNames[id] = name }
+    }
+
+    /// Name of each symbol ID (`finalizeSymbolTable`).
+    private(set) var symbolNames: [String] = []
+
+    /// The names of a set's terminals, and "" for ε: for printing and diagnostics.
+    func names(of set: TerminalSet) -> Set<String> {
+        var result = Set(set.map { symbolNames[$0] })
+        if set.hasEpsilon { result.insert("") }
+        return result
     }
     
     /// Walk all grammar nodes and set `nameID` on terminal-like nodes
@@ -119,6 +129,9 @@ class Grammar {
             node.nameID = symbolToID["○"]!
         case .T, .TI, .C, .B:
             node.nameID = symbolToID[node.name]!
+            // The `---( … )` annotation by ID; a name that is no terminal excludes nothing.
+            node.exclude = TerminalSet()
+            for name in node.excludeNames { if let id = symbolToID[name] { node.exclude.insert(id) } }
         case .EPS:
             node.nameID = epsilonID
         default:
@@ -167,15 +180,14 @@ class Grammar {
     // fixpoint converge for self-referencing rules.
     //
     // The exclude sets are independent of FIRST/FOLLOW — they are computed in a
-    // separate pass after FIRST/FOLLOW have converged, and stored in `exclude`
-    // (Set<String>) / `excludeBS` (BitSet) on each GrammarNode.
+    // separate pass after FIRST/FOLLOW have converged, and stored in `exclude` on each GrammarNode.
     //
     // At parse time, `viable` and `tokenMatch` apply these via per-end
     // LCNP checks: if an excluded terminal matches the same end as a candidate,
     // suppress that candidate.
 
     /// Entry point: propagate `exclude` sets from seed terminals upward through the grammar.
-    /// Call after FIRST/FOLLOW have converged and before `populateBitSets`.
+    /// Call after FIRST/FOLLOW have converged and before `populatePrediction`.
     ///
     /// The exclude at a node is an INTERSECTION over the alternates/paths that can
     /// reach an excluded terminal (a token is suppressed only if EVERY reading
@@ -195,7 +207,7 @@ class Grammar {
     /// (e.g. `for:` argument labels intermittently rejected). The greatest fixpoint
     /// is order-independent by construction.
     func propagateExcludeSets() {
-        var universe: Set<String> = []
+        var universe = TerminalSet()
         for nt in allProductions {
             collectExcludedTerminals(nt, into: &universe)
         }
@@ -216,14 +228,14 @@ class Grammar {
         // Unresolved non-terminals default to TOP (`universe`) — the greatest-fixpoint
         // start point — so an as-yet-uncomputed alternate contributes nothing to an
         // intersection (∩ universe = no-op) rather than a spurious ∅.
-        var exc: [ObjectIdentifier: Set<String>] = [:]
-        func cur(_ n: GrammarNode) -> Set<String> {
+        var exc: [ObjectIdentifier: TerminalSet] = [:]
+        func cur(_ n: GrammarNode) -> TerminalSet {
             if n.kind.isTerminal { return n.exclude }
             return exc[ObjectIdentifier(n)] ?? universe
         }
 
-        func intersectAlts(_ node: GrammarNode) -> Set<String> {
-            var result: Set<String>? = nil
+        func intersectAlts(_ node: GrammarNode) -> TerminalSet {
+            var result: TerminalSet? = nil
             var alt = node.alt
             while let a = alt {
                 if !a.first.isDisjoint(with: universe) {   // this alternate can reach an excluded terminal
@@ -235,7 +247,7 @@ class Grammar {
             return result ?? []
         }
 
-        func seqChainExc(_ start: GrammarNode?) -> Set<String> {
+        func seqChainExc(_ start: GrammarNode?) -> TerminalSet {
             var node = start
             while let n = node {
                 if n.kind == .END { break }
@@ -253,7 +265,7 @@ class Grammar {
             return []
         }
 
-        func recompute(_ node: GrammarNode) -> Set<String> {
+        func recompute(_ node: GrammarNode) -> TerminalSet {
             // Only nodes whose FIRST can reach an excluded terminal participate.
             if node.first.isDisjoint(with: universe) { return [] }
             switch node.kind {
@@ -289,18 +301,18 @@ class Grammar {
         }
     }
 
-    private func collectExcludedTerminals(_ node: GrammarNode, into result: inout Set<String>) {
+    private func collectExcludedTerminals(_ node: GrammarNode, into result: inout TerminalSet) {
         if !node.exclude.isEmpty && node.kind.isTerminal {
-            result.insert(node.name)
+            result.insert(node.nameID)
         }
         walkChildren(node) { collectExcludedTerminals($0, into: &result) }
     }
 
     /// Does this node's OWN content (not continuation) contribute an excluded terminal to FIRST?
-    private func ownFirstContains(_ node: GrammarNode, excludedTerminals: Set<String>) -> Bool {
+    private func ownFirstContains(_ node: GrammarNode, excludedTerminals: TerminalSet) -> Bool {
         switch node.kind {
         case .T, .TI, .C, .B:
-            return excludedTerminals.contains(node.name)
+            return excludedTerminals.contains(node.nameID)
         case .N:
             guard let lhs = node.alt else { return false }
             return !lhs.first.isDisjoint(with: excludedTerminals)
@@ -328,61 +340,37 @@ class Grammar {
         }
     }
 
-    /// Convert each node's string-based first/follow/ambiguous `Set<String>`
-    /// into the corresponding `firstBS`/`followBS`/`ambiguousBS` `BitSet`,
-    /// using `symbolToID` for the mapping.
-    /// Call after the first/follow fixpoint has converged and after `verifyLL1`.
-    func populateBitSets() throws {
-        for node in allProductions {
-            try populateBitSetsRecursive(node)
-        }
-    }
-    
-    private func populateBitSetsRecursive(_ node: GrammarNode) throws {
-        node.firstBS = BitSet()
-        for s in node.first {
-            if let id = symbolToID[s] { node.firstBS.insert(id) }
-        }
-        node.followBS = BitSet()
-        for s in node.follow {
-            if let id = symbolToID[s] { node.followBS.insert(id) }
-        }
-        node.ambiguousBS = BitSet()
-        for s in node.ambiguous {
-            if let id = symbolToID[s] { node.ambiguousBS.insert(id) }
-        }
-        node.excludeBS = BitSet()
-        for s in node.exclude {
-            if let id = symbolToID[s] { node.excludeBS.insert(id) }
-        }
-        node.boundaryPredicateBS = BitSet()
-        if let boundaryPredicate = node.boundaryPredicate {
-            let kinds: Set<String>
-            switch boundaryPredicate {
-            case .tokenLookahead(_, let k):
-                kinds = k
-            case .tokenLookbehind(_, let k, _):
-                kinds = k
+    /// Load-time data for prediction, once FIRST/FOLLOW and the exclusions are final: per node the
+    /// terminals of FIRST predicted without their leading trivia (`firstSlow`), and the kinds of a
+    /// token lookaround by ID (`boundaryKinds`).
+    func populatePrediction() throws {
+        var seen = Set<ObjectIdentifier>()
+        func visit(_ node: GrammarNode) throws {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { return }
+            node.firstSlow = TerminalSet()
+            for id in node.first where node.suppressesLeadingTriviaForPrediction(terminalID: id) {
+                node.firstSlow.insert(id)
             }
-            for s in kinds {
-                guard let id = symbolToID[s] else {
-                    throw GrammarNodeError.undefinedNonTerminal(name: s, definedAsTerminal: false)
+            node.boundaryKinds = TerminalSet()
+            switch node.boundaryPredicate {
+            case .tokenLookahead(_, let kinds)?, .tokenLookbehind(_, let kinds, _)?:
+                for name in kinds {
+                    guard let id = symbolToID[name] else {
+                        throw GrammarNodeError.undefinedNonTerminal(name: name, definedAsTerminal: false)
+                    }
+                    node.boundaryKinds.insert(id)
                 }
-                node.boundaryPredicateBS.insert(id)
+            case nil:
+                break
             }
+            var failure: Error?
+            walkChildren(node) { child in
+                guard failure == nil else { return }
+                do { try visit(child) } catch { failure = error }
+            }
+            if let failure { throw failure }
         }
-        if node.kind != .END {
-            if let seq = node.seq { try populateBitSetsRecursive(seq) }
-        }
-        // Follow alt links, but avoid cycles:
-        // - END.alt points back to its enclosing ALT (handled by .END check above)
-        // - RHS nonterminal .alt points to the LHS definition (would cause infinite loop)
-        // LHS nonterminals (seq == nil) must follow .alt to reach their production alternates.
-        if node.kind == .N {
-            if node.seq == nil, let alt = node.alt { try populateBitSetsRecursive(alt) }
-        } else if node.kind != .END {
-            if let alt = node.alt { try populateBitSetsRecursive(alt) }
-        }
+        for node in allProductions { try visit(node) }
     }
 }
 
@@ -395,7 +383,7 @@ extension Grammar {
             updateFollow(for: node)
         case .EOS, .T, .TI, .C:
             try populateFirstFollowSets(for: node.seq!)
-            node.first.insert(node.name)
+            node.first.insert(node.nameID)
             updateFollow(for: node)
         case .B:
             // Boundary/trivia constraints are not part of FIRST/FOLLOW token prediction.
@@ -411,18 +399,18 @@ extension Grammar {
         case .DO:
             try handleBracket(node)
         case .OPT:
-            node.first.insert("")
+            node.first.hasEpsilon = true
             try handleBracket(node)
         case .KLN:
-            node.first.insert("")
+            node.first.hasEpsilon = true
             try handleBracket(node)
         case .POS:
             try handleBracket(node)
         case .END:
-            node.first = [""]
+            node.first = .epsilon
             node.follow = node.seq!.follow
             if node.seq!.kind == .KLN || node.seq!.kind == .POS {
-                node.follow.formUnion(node.seq!.first.subtracting([""]))
+                node.follow.formUnion(node.seq!.first.terminals)
             }
         }
         GrammarNode.sizeofSets += node.first.count + node.follow.count
@@ -444,8 +432,8 @@ extension Grammar {
                 }
                 node.alt = production
                 node.first = production.first
-                if node.first.contains("") {
-                    node.first.remove("")
+                if node.first.hasEpsilon {
+                    node.first.hasEpsilon = false
                     node.first.formUnion(seq.first)
                 }
                 production.follow.formUnion(node.follow)
@@ -467,8 +455,8 @@ extension Grammar {
     private func handleBracket(_ node: GrammarNode) throws {
         try populateFirstFromAlts(node)
         try populateFirstFollowSets(for: node.seq!)
-        if node.first.contains("") {
-            node.first.remove("")
+        if node.first.hasEpsilon {
+            node.first.hasEpsilon = false
             node.first.formUnion(node.seq!.first)
         }
         updateFollow(for: node)
@@ -485,8 +473,8 @@ extension Grammar {
     
     private func updateFollow(for node: GrammarNode) {
         node.follow = node.seq!.first
-        if node.follow.contains("") {
-            node.follow.remove("")
+        if node.follow.hasEpsilon {
+            node.follow.hasEpsilon = false
             node.follow.formUnion(node.seq!.follow)
         }
     }
@@ -571,7 +559,7 @@ extension Grammar {
             while let alt = alternate {
                 var element = alt.seq
                 while let e = element, e.kind != .END {
-                    if e.seq?.first.contains("") == true {
+                    if e.seq?.first.hasEpsilon == true {
                         if e.kind == .N, let lhs = e.alt { mark(lhs) } else if e.kind.isBracket { mark(e) }
                     }
                     element = e.seq

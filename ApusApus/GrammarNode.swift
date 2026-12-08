@@ -26,7 +26,6 @@
 
 import OSLog
 import Foundation
-import BitCollections
 
 enum GrammarNodeError: Error {
     case undefinedNonTerminal(name: String, definedAsTerminal: Bool)
@@ -104,26 +103,6 @@ final class GrammarNode {
     var isTrivia: Bool = false
     
     var alt, seq: GrammarNode?
-//    var alt: GrammarNode? {
-//        didSet {
-//            // alt is overloaded:
-//            // - ALT/END nodes: alt points to an .ALT node
-//            // - RHS nonterminals (N with seq): alt points to the LHS .N definition
-//            if let alt {
-//                switch kind {
-//                case .N where seq != nil:
-//                    assert(alt.kind == .N, "RHS nonterminal alt should point to its LHS .N definition, got \(alt.kind)")
-//                default:
-//                    assert(alt.kind == .ALT, "alt should always point to a .ALT node, got \(alt.kind)")
-//                }
-//            }
-//        }
-//    }
-//    var seq: GrammarNode? {
-//        didSet {
-//            assert(seq?.kind != .ALT, "seq should never point to a .ALT node")
-//        }
-//    }
     init(kind: GrammarNodeKind, name: String, alt: GrammarNode? = nil, seq: GrammarNode? = nil) {
         self.kind = kind
         self.name = name
@@ -141,23 +120,25 @@ final class GrammarNode {
     /// from OPT/KLN and replaced by the continuation's FIRST (concatenation rule).
     /// This means first does NOT contain ε for OPT/KLN, even though they are
     /// intrinsically nullable. Use isNullable for nullability checks instead.
-    var first:      Set<String> = []
-    var follow:     Set<String> = []
-    var ambiguous:  Set<String> = []
+    var first:      TerminalSet = []
+    var follow:     TerminalSet = []
+    var ambiguous:  TerminalSet = []
 
     /// Exclusion set for Schrödinger dual suppression.
     /// When an excluded terminal matches the same end as a candidate, the
-    /// parser suppresses that candidate.
-    /// Populated by `---("if" "let" ...)` annotations in APUS grammar rules.
-    var exclude:    Set<String> = []
-    /// Named exclusion sets from `---( setName )`, expanded into `exclude` right after the grammar
-    /// text is parsed (`ApusParser.expandExclusionSetReferences`).
+    /// parser suppresses that candidate. A terminal's is its annotation (`excludeNames`); the others
+    /// are propagated from there (`Grammar.propagateExcludeSets`).
+    var exclude:    TerminalSet = []
+    /// The `---("if" "let" ...)` annotation as written: terminal names, made `exclude` once every
+    /// terminal has its ID (`Grammar.assignNameIDs`).
+    var excludeNames: Set<String> = []
+    /// Named exclusion sets from `---( setName )`, expanded into `excludeNames` right after the
+    /// grammar text is parsed (`ApusParser.expandExclusionSetReferences`).
     var excludeSetReferences: [String] = []
 
-    /// BitSet mirrors of first/follow/etc, populated by `Grammar.populateBitSets()`.
-    /// Used by `viable()` and the follow check on the hot path for O(1) membership tests.
-    var firstBS:                BitSet = []
-    var followBS:               BitSet = []
+    /// The terminals of FIRST whose leading trivia this slot suppresses when predicting (rare):
+    /// they are lexed per terminal, with suppression (`Grammar.populatePrediction`).
+    var firstSlow:  TerminalSet = []
     /// A parse predicate's target, or something that can end one: a probe of it may be followed by
     /// any token, so `viable` lets a nullable alternate through whatever comes next
     /// (`Grammar.prepareParsePredicates`). FOLLOW itself is left alone; LL(1) diagnostics read it.
@@ -168,13 +149,12 @@ final class GrammarNode {
     /// those of `@left( N, … )` and, for a bare `@left`, the alternate's own owner
     /// (Grammar.prepareParsePredicates).
     var slotProbes: [GrammarNode] = []
-    var ambiguousBS:            BitSet = []
-    var excludeBS:              BitSet = []
 
     /// Structured payload for `.B` sequence boundaries such as token lookaround.
     /// Layout boundaries (`<s>`, `>s<`, `<n>`, `>n<`) leave this nil and use `name`.
     var boundaryPredicate: BoundaryPredicate?
-    var boundaryPredicateBS: BitSet = []
+    /// The token kinds of `boundaryPredicate`, by ID (`Grammar.assignNameIDs`).
+    var boundaryKinds: TerminalSet = []
 
     /// Alternate-level `@prefer` annotation. Captured at parse time on the `.ALT`
     /// node heading the alternate (prefix, right after `=` or `|`). Resolved by the
@@ -257,7 +237,7 @@ final class GrammarNode {
     var isNullable: Bool {
         switch kind {
         case .OPT, .KLN: return true
-        default: return first.contains("")
+        default: return first.hasEpsilon
         }
     }
     
@@ -267,23 +247,6 @@ final class GrammarNode {
     
     var disambiguation: Disambiguation? // TODO:  this seems not to be used
 }
-
-//extension GrammarNode {
-//    func isExpecting(_ token: Token) -> Bool {
-//        if first.contains(token.kind) {
-//            return true
-//        } else if first.contains("") && follow.contains(token.kind) {
-//            return true
-//        } else {
-//            var expectedTokens = first
-//            if first.contains("") {
-//                expectedTokens.formUnion(follow)
-//            }
-//            trace("expected \"\(token.kind)\" to be in", expectedTokens)
-//            return false
-//        }
-//    }
-//}
 
 extension GrammarNode {
     /// LHS nonterminal: defines a production rule (has .alt chain, no .seq)
@@ -348,10 +311,7 @@ extension GrammarNode {
         copy.actions = actions
         copy.signature = signature
         copy.locals = locals
-        copy.first = first
-        copy.follow = follow
-        copy.ambiguous = ambiguous
-        copy.exclude = exclude
+        copy.excludeNames = excludeNames
         copy.excludeSetReferences = excludeSetReferences
         copy.boundaryPredicate = boundaryPredicate
         copy.isPreferred = isPreferred
@@ -408,19 +368,6 @@ extension GrammarNode {
         kind == .DO && seq?.kind == .END && seq?.seq?.kind.isClosure == true
     }
 
-    /// Label for a bracket node showing only its own content, not the continuation.
-    /// e.g. `{ "a" }` instead of `{ "a" } { "a" }`.
-    func bracketLabel() -> String {
-        switch kind {
-        case .DO:  return isLoopRound ? (alt?.ebnf() ?? "").trimmingCharacters(in: .whitespaces)
-                                      : "(\((alt?.ebnf() ?? "").trimmingCharacters(in: .whitespaces)))"
-        case .OPT: return "[\((alt?.ebnf() ?? "").trimmingCharacters(in: .whitespaces))]"
-        case .POS: return "<\((alt?.ebnf() ?? "").trimmingCharacters(in: .whitespaces))>"
-        case .KLN: return "{\((alt?.ebnf() ?? "").trimmingCharacters(in: .whitespaces))}"
-        default:   return name
-        }
-    }
-    
     // when called on a lhs nonterminal GrammarNode this generates its full EBNF grammar
     func ebnf() -> String {
         var s = ""
@@ -566,6 +513,150 @@ extension GrammarNode {
             } else {
                 return ebnf
             }
+        }
+    }
+}
+
+extension GrammarNode {
+    /// Does predicting this slot with `terminalID` lex it without its leading trivia? True when the
+    /// first symbol that can start with the terminal suppresses leading trivia. Grammar data only, so
+    /// it is precomputed per node (`firstSlow`).
+    func suppressesLeadingTriviaForPrediction(terminalID: Int) -> Bool {
+        switch kind {
+        case .T, .TI, .C:
+            return nameID == terminalID && suppressesLeadingTrivia
+        case .ALT:
+            // Walk the alternative's `seq` chain in place (what `bodySymbols` collects into an
+            // array). This runs for every candidate terminal in `viable`, and the array was 5.6% of
+            // a parse (profile 2026-11-17).
+            var s = seq
+            while let symbol = s, symbol.kind != .END {
+                if symbol.first.contains(terminalID) {
+                    return symbol.suppressesLeadingTriviaForPrediction(terminalID: terminalID)
+                }
+                if !symbol.isNullable { break }
+                s = symbol.seq
+            }
+            return false
+        case .DO, .OPT, .KLN, .POS:
+            // An alternative may start with a bracket, the implicit group of a loop round
+            // (`ApusParser.loopRound`) among them: ask the bracket's alternative that can start
+            // with this terminal.
+            var alternative = alt
+            while let a = alternative {
+                if a.first.contains(terminalID) {
+                    return a.suppressesLeadingTriviaForPrediction(terminalID: terminalID)
+                }
+                alternative = a.alt
+            }
+            return false
+        default:
+            return false
+        }
+    }
+}
+
+/// A set of terminals by ID (`Grammar.symbolToID`), with ε as a flag: FIRST, FOLLOW, exclusions,
+/// LL(1) conflicts, lookaround kinds. One bit per terminal in machine words, so prediction can AND
+/// a set with the terminals known to lex at a position (`MessageParser.anyLexes`). Names are for
+/// the grammar text and for printing only (`Grammar.names(of:)`).
+struct TerminalSet: Hashable, Sequence, ExpressibleByArrayLiteral {
+    /// Bit `id & 63` of word `id >> 6`; no trailing zero words, so equal sets have equal words.
+    private(set) var words: [UInt64] = []
+    var hasEpsilon = false
+
+    init() {}
+
+    init(arrayLiteral ids: Int...) {
+        for id in ids { insert(id) }
+    }
+
+    /// Only ε.
+    static let epsilon: TerminalSet = { var s = TerminalSet(); s.hasEpsilon = true; return s }()
+
+    var isEmpty: Bool { !hasEpsilon && words.isEmpty }
+
+    /// The terminals and ε.
+    var count: Int { words.reduce(hasEpsilon ? 1 : 0) { $0 + $1.nonzeroBitCount } }
+
+    /// Without ε.
+    var terminals: TerminalSet { var s = self; s.hasEpsilon = false; return s }
+
+    func contains(_ id: Int) -> Bool {
+        let w = id >> 6
+        return w < words.count && words[w] & (1 << UInt64(id & 63)) != 0
+    }
+
+    mutating func insert(_ id: Int) {
+        let w = id >> 6
+        if w >= words.count { words.append(contentsOf: repeatElement(0, count: w + 1 - words.count)) }
+        words[w] |= 1 << UInt64(id & 63)
+    }
+
+    mutating func remove(_ id: Int) {
+        let w = id >> 6
+        guard w < words.count else { return }
+        words[w] &= ~(1 << UInt64(id & 63))
+        trim()
+    }
+
+    mutating func formUnion(_ other: TerminalSet) {
+        if other.words.count > words.count {
+            words.append(contentsOf: repeatElement(0, count: other.words.count - words.count))
+        }
+        for w in other.words.indices { words[w] |= other.words[w] }
+        hasEpsilon = hasEpsilon || other.hasEpsilon
+    }
+
+    func union(_ other: TerminalSet) -> TerminalSet { var s = self; s.formUnion(other); return s }
+
+    func intersection(_ other: TerminalSet) -> TerminalSet {
+        var s = TerminalSet()
+        s.words = zip(words, other.words).map { $0 & $1 }
+        s.hasEpsilon = hasEpsilon && other.hasEpsilon
+        s.trim()
+        return s
+    }
+
+    func subtracting(_ other: TerminalSet) -> TerminalSet {
+        var s = self
+        for w in s.words.indices where w < other.words.count { s.words[w] &= ~other.words[w] }
+        s.hasEpsilon = hasEpsilon && !other.hasEpsilon
+        s.trim()
+        return s
+    }
+
+    func isDisjoint(with other: TerminalSet) -> Bool {
+        if hasEpsilon && other.hasEpsilon { return false }
+        return !zip(words, other.words).contains { $0 & $1 != 0 }
+    }
+
+    private mutating func trim() {
+        while let last = words.last, last == 0 { words.removeLast() }
+    }
+
+    /// The terminal IDs, ascending (ε is not an ID: see `hasEpsilon`).
+    func makeIterator() -> Iterator { Iterator(words: words) }
+
+    struct Iterator: IteratorProtocol {
+        let words: [UInt64]
+        var w = 0
+        var bits: UInt64
+
+        init(words: [UInt64]) {
+            self.words = words
+            bits = words.first ?? 0
+        }
+
+        mutating func next() -> Int? {
+            while bits == 0 {
+                w += 1
+                guard w < words.count else { return nil }
+                bits = words[w]
+            }
+            let id = w << 6 | bits.trailingZeroBitCount
+            bits &= bits - 1
+            return id
         }
     }
 }

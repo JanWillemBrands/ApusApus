@@ -16,7 +16,6 @@
 
 import OSLog
 import Foundation
-import BitCollections
 
 /// One terminal commit recorded by the parse loop's `.T`/`.TI`/`.C` arm.
 /// Carries the four positions that fully describe the commit's span in the
@@ -134,7 +133,7 @@ class MessageParser {
     // MARK: - Lex memoization
     /// `(pos, terminalID) → [LexMatch]` for the answers that MATCH; non-matches are bits in
     /// `lexNoMatch`. Lex queries are pure given the input; the same (pos, terminalID) is asked many
-    /// times during a parse (one query per terminal in `firstBS` per `viable` invocation; plus dual
+    /// times during a parse (one query per terminal in `first` per `viable` invocation; plus dual
     /// visits to the same position via descriptor re-entry). `forEachLexAnswer` reports both.
     var lexCache: [LexCacheKey: [LexMatch]] = [:]
 
@@ -167,14 +166,52 @@ class MessageParser {
             )
         }
         // A known non-match is one bit: no hashing, no allocation. Matches (≈ 2% of the answers)
-        // live in `lexCache`.
-        let bit = lexEntry(at: pos) * lexWidth + terminalID
-        if lexNoMatch[bit] { return [] }
-        let key = LexCacheKey(pos: pos, terminalID: terminalID)
-        if let cached = lexCache[key] { return cached }
+        // live in `lexCache`, and have their bit in `lexYes`.
+        let word = lexEntry(at: pos) * lexWords + terminalID >> 6
+        let mask: UInt64 = 1 << UInt64(terminalID & 63)
+        if lexAsked[word] & mask != 0 {
+            if lexYes[word] & mask == 0 { return [] }
+            return lexCache[LexCacheKey(pos: pos, terminalID: terminalID)] ?? []
+        }
         let result = lexer.lex(at: pos, terminalID: terminalID, contentStart: contentStart(at: pos))
-        if result.isEmpty { lexNoMatch[bit] = true } else { lexCache[key] = result }
+        lexAsked[word] |= mask
+        if !result.isEmpty {
+            lexYes[word] |= mask
+            lexCache[LexCacheKey(pos: pos, terminalID: terminalID)] = result
+        }
         return result
+    }
+
+    /// Does some terminal of `set`, other than those of `except`, lex at `pos`? First the terminals
+    /// already known to lex there (a word-wise AND with the position's bits), then only those never
+    /// asked there, lexed one by one. The same answer as asking `cachedLex` for each terminal.
+    final func anyLexes(_ set: TerminalSet, except: TerminalSet = [], at pos: CharPosition) -> Bool {
+        let words = set.words
+        let skip = except.words
+        @inline(__always) func asked(_ w: Int) -> UInt64 { w < skip.count ? words[w] & ~skip[w] : words[w] }
+        if usesRecognizerLexBoundaries {
+            // Recogniser sub-parsers bypass the per-position bits.
+            for w in words.indices {
+                var bits = asked(w)
+                while bits != 0 {
+                    let terminalID = w << 6 | bits.trailingZeroBitCount
+                    bits &= bits - 1
+                    if !cachedLex(at: pos, terminalID: terminalID).isEmpty { return true }
+                }
+            }
+            return false
+        }
+        let base = lexEntry(at: pos) * lexWords
+        for w in words.indices where asked(w) & lexYes[base + w] != 0 { return true }
+        for w in words.indices {
+            var unknown = asked(w) & ~lexAsked[base + w]
+            while unknown != 0 {
+                let terminalID = w << 6 | unknown.trailingZeroBitCount
+                unknown &= unknown - 1
+                if !cachedLex(at: pos, terminalID: terminalID).isEmpty { return true }
+            }
+        }
+        return false
     }
 
     /// Every lex answer recorded on the cached path, matches and non-matches alike, for reports
@@ -182,36 +219,45 @@ class MessageParser {
     func forEachLexAnswer(_ body: (LexCacheKey, [LexMatch]) -> Void) {
         for (key, matches) in lexCache { body(key, matches) }
         for (pos, entry) in lexEntryOf.enumerated() where entry >= 0 {
-            for terminalID in 0..<lexWidth where lexNoMatch[Int(entry) * lexWidth + terminalID] {
-                body(LexCacheKey(pos: pos, terminalID: terminalID), [])
+            for terminalID in 0..<lexWidth {
+                let word = Int(entry) * lexWords + terminalID >> 6
+                let mask: UInt64 = 1 << UInt64(terminalID & 63)
+                if lexAsked[word] & mask != 0, lexYes[word] & mask == 0 {
+                    body(LexCacheKey(pos: pos, terminalID: terminalID), [])
+                }
             }
         }
     }
 
     // MARK: - Lazy per-position "no match" bits
-    /// The lazy cache in front of `lexCache`: per position, the terminals known NOT to match there.
-    /// A position gets its entry the first time it is asked about, and a terminal its bit the first
-    /// time it is lexed there, so nothing is lexed ahead of need. Entries are numbered in the order
-    /// positions are first visited; the flat `BitArray` holds one entry of `lexWidth` bits (one per
-    /// symbol ID) each: bit `entry * lexWidth + terminalID`. Flat rather than a `BitSet` per entry,
-    /// which would allocate per position and retain on every access. `lexEntryOf` maps a position to
-    /// its entry (−1: not visited). Exact by construction: the bits record `lex` answers, and `lex` is
-    /// a pure function of (position, terminal) on this path, as `lexCache` already assumes.
+    /// The lazy cache in front of `lexCache`: per position, the terminals asked there (`lexAsked`)
+    /// and those that matched (`lexYes`). A position gets its entry the first time it is asked
+    /// about, and a terminal its bit the first time it is lexed there, so nothing is lexed ahead of
+    /// need. Entries are numbered in the order positions are first visited; each is `lexWords`
+    /// words, one bit per symbol ID, word-aligned so prediction can AND a node's FIRST words with it
+    /// (`anyLexes`). `lexEntryOf` maps a position to its entry (−1: not visited). Exact by
+    /// construction: the bits record `lex` answers, and `lex` is a pure function of (position,
+    /// terminal) on this path, as `lexCache` already assumes.
     /// Not allocated for recogniser sub-parsers (`usesRecognizerLexBoundaries`), which bypass it.
     private var lexEntryOf: [Int32] = []
-    private var lexNoMatch = BitArray()
+    private var lexAsked: [UInt64] = []
+    private var lexYes: [UInt64] = []
+    private var contentStartOf: [Int32] = []   // per entry: where the token starts (−1: not yet)
+    /// `exclusion(of:)`, per terminal slot (node number).
+    var exclusions: [Int: Exclusion] = [:]
     private var lexWidth = 0
-    /// An all-false entry, appended word by word when a position gets its entry.
-    private var lexEmptyEntry = BitArray()
+    private var lexWords = 0
 
     /// The entry of `pos`, added on first use.
     @inline(__always)
     final func lexEntry(at pos: CharPosition) -> Int {
         let entry = Int(lexEntryOf[pos])
         if entry >= 0 { return entry }
-        let new = lexNoMatch.count / lexWidth
+        let new = lexAsked.count / lexWords
         lexEntryOf[pos] = Int32(new)
-        lexNoMatch.append(contentsOf: lexEmptyEntry)
+        lexAsked.append(contentsOf: repeatElement(0, count: lexWords))
+        lexYes.append(contentsOf: repeatElement(0, count: lexWords))
+        contentStartOf.append(-1)
         return new
     }
 
@@ -227,6 +273,19 @@ class MessageParser {
     @inline(always)
     final private func contentStart(at pos: CharPosition) -> CharPosition {
         if let from = lastTriviaFrom, from == pos, let to = lastTriviaTo { return to }
+        // Positions with a lex entry remember theirs: prediction moves between a few positions
+        // (a call's and its returns'), so one remembered pair alone rescanned often.
+        if lexWords > 0 {
+            let entry = lexEntry(at: pos)
+            var to = Int(contentStartOf[entry])
+            if to < 0 {
+                to = lexer.skipTrivia(from: pos)
+                contentStartOf[entry] = Int32(to)
+            }
+            lastTriviaFrom = pos
+            lastTriviaTo = to
+            return to
+        }
         let to = lexer.skipTrivia(from: pos)
         lastTriviaFrom = pos
         lastTriviaTo = to
@@ -236,10 +295,10 @@ class MessageParser {
     private var lastTriviaFrom: CharPosition?
     private var lastTriviaTo: CharPosition?
 
-    /// `BitSet` of terminal kindIDs whose commit ends exactly at `pos`.
-    private func terminalKindIDs(endingAt pos: CharPosition) -> BitSet {
-        guard let idxs = commitsByEnd[pos] else { return BitSet() }
-        var bs = BitSet()
+    /// The terminal kindIDs whose commit ends exactly at `pos`.
+    private func terminalKindIDs(endingAt pos: CharPosition) -> TerminalSet {
+        guard let idxs = commitsByEnd[pos] else { return [] }
+        var bs = TerminalSet()
         for i in idxs { bs.insert(commits[i].terminalID) }
         return bs
     }
@@ -250,7 +309,7 @@ class MessageParser {
     /// commit ending at `pos` (since `commit.triviaStart` is the previous
     /// commit's `end` in steady state); etc. Walks set-unions when multiple
     /// histories arrive at the same position.
-    func previousKindIDs(at pos: CharPosition, distance: Int) -> BitSet {
+    func previousKindIDs(at pos: CharPosition, distance: Int) -> TerminalSet {
         if pos == outerLookbehindLocalStart,
            let parent = outerLookbehindParser,
            let anchor = outerLookbehindAnchor {
@@ -264,10 +323,10 @@ class MessageParser {
                     for i in idxs { next.insert(commits[i].triviaStart) }
                 }
             }
-            if next.isEmpty { return BitSet() }
+            if next.isEmpty { return [] }
             endPositions = next
         }
-        var result = BitSet()
+        var result = TerminalSet()
         for p in endPositions {
             result.formUnion(terminalKindIDs(endingAt: p))
         }
@@ -375,21 +434,6 @@ class MessageParser {
         return nil
     }
 
-    /// Exact trailing trivia facts for the terminal commit identified by a BSR tile.
-    /// This is the derivation-local counterpart of `gapFacts(endingAt:)`: the latter has to choose
-    /// among all commits ending at a cursor, while span constraints know the terminal kind and both
-    /// tile boundaries.
-    func terminalGapFacts(terminalID: Int, triviaStart: CharPosition, triviaEnd: CharPosition) -> GapFacts? {
-        guard let idxs = commitsByStart[triviaStart] else { return nil }
-        for i in idxs {
-            let c = commits[i]
-            if c.terminalID == terminalID && c.triviaEnd == triviaEnd {
-                return c.gap
-            }
-        }
-        return nil
-    }
-
     // MARK: - Content spans and gap facts (TODO.md item 7)
     //
     // A yield spans `[triviaStart, triviaEnd)` of its tokens: content PLUS the trailing trivia of its
@@ -454,7 +498,9 @@ class MessageParser {
     // MARK: - Error reporting, captures the furthest the parse has progressed before a mismatch occurred
     var furthestMismatchIndex: CharPosition = 0
     var furthestMismatchSlot: GrammarNode!
-    var furthestMismatchExpected: Set<String> = []
+    var furthestMismatchExpectedIDs = TerminalSet()
+    /// The terminals expected where the parse got furthest, by name.
+    var furthestMismatchExpected: Set<String> { grammar.names(of: furthestMismatchExpectedIDs) }
 
     // MARK: - Initialization
 
@@ -647,13 +693,18 @@ class MessageParser {
             virtualTokensAt: virtualTokensAt
         )
         lexCache.removeAll(keepingCapacity: true)
-        lexNoMatch.removeAll(keepingCapacity: true)
+        lexAsked.removeAll(keepingCapacity: true)
+        lexYes.removeAll(keepingCapacity: true)
+        contentStartOf.removeAll(keepingCapacity: true)
+        lastTriviaFrom = nil
+        lastTriviaTo = nil
         if usesRecognizerLexBoundaries {
             lexWidth = 0
+            lexWords = 0
             lexEntryOf = []
         } else {
             lexWidth = grammar.symbolToID.count
-            lexEmptyEntry = BitArray(repeating: false, count: lexWidth)
+            lexWords = (lexWidth + 63) / 64
             lexEntryOf = [Int32](repeating: -1, count: input.utf8.count + 1)
         }
     }
@@ -687,7 +738,7 @@ class MessageParser {
         touchedYieldNodes.removeAll(keepingCapacity: true)
         furthestMismatchIndex = origin
         furthestMismatchSlot = currentParseRoot
-        furthestMismatchExpected = []
+        furthestMismatchExpectedIDs = []
 
         // Set up root cluster (root may be a structured-token non-terminal for a sub-parse)
         let rootNode = currentParseRoot!
@@ -711,13 +762,13 @@ class MessageParser {
                         addYield(L: cL, i: cU, k: cI, j: cI)
                         cL = cL.seq!
                     } else {
-                        recordMismatch(expected: cL.name)
+                        recordMismatch(expected: [cL.nameID])
                         continue nextDescriptor
                     }
                 case .T, .TI, .C:
                     let matches = tokenMatch()
                     if matches.isEmpty {
-                        recordMismatch(expected: cL.name)
+                        recordMismatch(expected: [cL.nameID])
                         continue nextDescriptor
                     }
                     if matches.count == 1 {
@@ -742,13 +793,13 @@ class MessageParser {
                         continue nextDescriptor
                     }
                 case .N:
-                    enter()
+                    call(cL.alt!)
                     continue nextDescriptor
                 case .ALT:
                     // ALT nodes are always skipped by e.g. cL = cL.seq!
                     fatalError(#function + ": ALT should not happen in \(String(describing: cL))")
                 case .DO, .POS:
-                    enterBracket(bracket: cL)
+                    call(cL)
                     continue nextDescriptor
                 case .OPT, .KLN:
                     // OPT/KLN: also offer skip-past-bracket path (they're nullable).
@@ -760,7 +811,7 @@ class MessageParser {
                     } else {
                         recordSuppressedContinuation(cL.seq!, at: cI)
                     }
-                    enterBracket(bracket: cL)
+                    call(cL)
                     continue nextDescriptor
                 case .END:
                     // the seq link of an END node always points back to a starting bracket node (N, DO, OPT, POS, KLN)
@@ -796,10 +847,10 @@ class MessageParser {
                         // per rejected edge, which is finer-grained than the old whole-completion
                         // `recordMismatch`.
                         addYield(L: bracket, i: cU, k: cU, j: cI)
-                        leave(X: bracket)
+                        leave(bracket)
                         continue nextDescriptor
                     case .DO, .OPT, .KLN, .POS:
-                        leaveBracket(bracket: bracket)
+                        leave(bracket)
                         continue nextDescriptor
                    default:
                         fatalError("\(#function) unexpected bracket kind at END seq link \(bracket.kind)")
@@ -960,9 +1011,9 @@ class MessageParser {
 
         // The same exclusion test as `tokenMatch`. (`tokenMatch` applies no FOLLOW-based
         // predict filter, so neither does this explanation.)
-        if !slot.excludeBS.isEmpty {
+        if !slot.exclude.isEmpty {
             survivors = survivors.filter { m in
-                for eID in slot.excludeBS where eID != id && eID != grammar.epsilonID {
+                for eID in slot.exclude where eID != id {
                     let excluded = exclusionLex(at: pos, terminalID: eID,
                                                 suppressesLeadingTrivia: slot.suppressesLeadingTrivia)
                     for em in excluded where em.start == m.start && em.end == m.end {
@@ -980,35 +1031,6 @@ class MessageParser {
         if !survivors.isEmpty {
             print("  -> terminal survives tokenMatch filters; failure is probably in a later slot or nonterminal return")
         }
-    }
-
-//    /// Convenience probe for interactive debugging. Prefer the slot-based
-//    /// overload in parser diagnostics because exclude/follow filters are
-//    /// position-specific in the grammar graph.
-//    func explainNoMatch(terminalName: String, at pos: CharPosition) {
-//        guard let slot = findTerminalSlot(named: terminalName, in: grammar.root) else {
-//            print("explainNoMatch: terminal '\(terminalName)' not found in grammar")
-//            return
-//        }
-//        explainNoMatch(slot: slot, at: pos)
-//    }
-//
-    private func findTerminalSlot(named name: String, in root: GrammarNode) -> GrammarNode? {
-        var visited: Set<ObjectIdentifier> = []
-
-        func visit(_ node: GrammarNode?) -> GrammarNode? {
-            guard let node else { return nil }
-            let oid = ObjectIdentifier(node)
-            guard visited.insert(oid).inserted else { return nil }
-            if [.T, .TI, .C].contains(node.kind), node.name == name {
-                return node
-            }
-            if let found = visit(node.seq) { return found }
-            if let found = visit(node.alt) { return found }
-            return nil
-        }
-
-        return visit(root)
     }
 
     /// Print the last `count` terminal commits in append order. Each line
@@ -1034,11 +1056,7 @@ class MessageParser {
 
     // MARK: - Internal helpers
 
-    func recordMismatch(expected: String) {
-        recordMismatch(expected: [expected])
-    }
-
-    func recordMismatch(expected: Set<String>) {
+    func recordMismatch(expected: TerminalSet) {
         guard let slot = cL else { return }
         recordMismatch(expected: expected, at: cI, slot: slot)
     }
@@ -1047,16 +1065,16 @@ class MessageParser {
         recordMismatch(expected: continuation.first, at: position, slot: continuation)
     }
 
-    func recordMismatch(expected: Set<String>, at position: CharPosition, slot: GrammarNode) {
-        let expected = expected.subtracting([""])
+    func recordMismatch(expected: TerminalSet, at position: CharPosition, slot: GrammarNode) {
+        let expected = expected.terminals
         guard !expected.isEmpty else { return }
         failedParses += 1
         if position > furthestMismatchIndex {
             furthestMismatchIndex = position
             furthestMismatchSlot = slot
-            furthestMismatchExpected = expected
+            furthestMismatchExpectedIDs = expected
         } else if position == furthestMismatchIndex {
-            furthestMismatchExpected.formUnion(expected)
+            furthestMismatchExpectedIDs.formUnion(expected)
         }
     }
 
@@ -1091,26 +1109,16 @@ class MessageParser {
         switch predicate {
         case .tokenLookahead(let positive, _):
             if position >= input.endPosition {
-                let matches = boundary.boundaryPredicateBS.contains(grammar.symbolToID["○"]!)
+                let matches = boundary.boundaryKinds.contains(grammar.eosID)
                 return positive ? matches : !matches
             }
-            let matches = tokenLookaheadMatches(boundary.boundaryPredicateBS, at: position)
+            let matches = anyLexes(boundary.boundaryKinds, at: position)
             return positive ? matches : !matches
         case .tokenLookbehind(let positive, _, let distance):
             let previous = previousKindIDs(at: position, distance: distance)
-            let matches = !previous.intersection(boundary.boundaryPredicateBS).isEmpty
+            let matches = !previous.isDisjoint(with: boundary.boundaryKinds)
             return positive ? matches : !matches
         }
-    }
-
-    private func tokenLookaheadMatches(_ kinds: BitSet, at position: CharPosition) -> Bool {
-        if position >= input.endPosition { return false }
-        for terminalID in kinds where terminalID != grammar.epsilonID {
-            if !cachedLex(at: position, terminalID: terminalID).isEmpty {
-                return true
-            }
-        }
-        return false
     }
 
     /// Evaluate a layout boundary operator at a parser cursor position.
@@ -1153,40 +1161,6 @@ class MessageParser {
         return idxs.contains { commits[$0].gap.satisfies(boundary) }
     }
 
-    private func suppressesLeadingTriviaForPrediction(slot: GrammarNode, terminalID: Int) -> Bool {
-        switch slot.kind {
-        case .T, .TI, .C:
-            return slot.nameID == terminalID && slot.suppressesLeadingTrivia
-        case .ALT:
-            // Walk the alternative's `seq` chain in place (what `bodySymbols` collects into an
-            // array). This runs for every candidate terminal in `viable`, and the array was 5.6% of
-            // a parse (profile 2026-11-17).
-            var s = slot.seq
-            while let symbol = s, symbol.kind != .END {
-                if symbol.firstBS.contains(terminalID) {
-                    return suppressesLeadingTriviaForPrediction(slot: symbol, terminalID: terminalID)
-                }
-                if !symbol.isNullable { break }
-                s = symbol.seq
-            }
-            return false
-        case .DO, .OPT, .KLN, .POS:
-            // An alternative may start with a bracket, the implicit group of a loop round
-            // (`ApusParser.loopRound`) among them: ask the bracket's alternative that can start
-            // with this terminal.
-            var alternative = slot.alt
-            while let a = alternative {
-                if a.firstBS.contains(terminalID) {
-                    return suppressesLeadingTriviaForPrediction(slot: a, terminalID: terminalID)
-                }
-                alternative = a.alt
-            }
-            return false
-        default:
-            return false
-        }
-    }
-
     /// Can the alternate `slot` of `bracket` start at `cI`? Its leading gates must hold, and
     /// some terminal that LCNP can lex at `cI` is in
     ///   FIRST(slot)  ∨  (mayBeEmpty ∧ ε ∈ FIRST(slot) ∧ FOLLOW(bracket))
@@ -1207,18 +1181,17 @@ class MessageParser {
             if !boundaryMatches(g, at: cI) { return false }
             gate = g.seq
         }
-        func anyTerminalMatches(in bs: BitSet) -> Bool {
-            for kID in bs {
-                if kID == grammar.epsilonID { continue }
+        func anyTerminalMatches(in set: TerminalSet) -> Bool {
+            for kID in set {
                 let matches = cachedLex(
                     at: cI,
                     terminalID: kID,
-                    suppressesLeadingTrivia: suppressesLeadingTriviaForPrediction(slot: slot, terminalID: kID)
+                    suppressesLeadingTrivia: slot.suppressesLeadingTriviaForPrediction(terminalID: kID)
                 )
                 if matches.isEmpty { continue }
-                if slot.excludeBS.isEmpty { return true }
+                if slot.exclude.isEmpty { return true }
                 let survives = matches.contains { m in
-                    for eID in slot.excludeBS where eID != kID && eID != grammar.epsilonID {
+                    for eID in slot.exclude where eID != kID {
                         for em in cachedLex(at: cI, terminalID: eID) where em.triviaEnd == m.triviaEnd {
                             return false
                         }
@@ -1230,9 +1203,21 @@ class MessageParser {
             return false
         }
 
-        if anyTerminalMatches(in: slot.firstBS) { return true }
-        if mayBeEmpty, slot.firstBS.contains(grammar.epsilonID),
-           bracket.followedByAnything || anyTerminalMatches(in: bracket.followBS) { return true }
+        // Word-wise (`anyLexes`) when no excluded terminal lexes here, so the exclusion removes
+        // nothing; the rare terminals predicted without their leading trivia one by one. Otherwise
+        // per terminal, with the exclusion.
+        if slot.exclude.isEmpty || !anyLexes(slot.exclude, at: cI) {
+            if anyLexes(slot.first, except: slot.firstSlow, at: cI) { return true }
+            for kID in slot.firstSlow where !cachedLex(at: cI, terminalID: kID, suppressesLeadingTrivia: true).isEmpty {
+                return true
+            }
+            guard mayBeEmpty, slot.first.hasEpsilon else { return false }
+            if bracket.followedByAnything { return true }
+            return slot.firstSlow.isEmpty ? anyLexes(bracket.follow, at: cI) : anyTerminalMatches(in: bracket.follow)
+        }
+        if anyTerminalMatches(in: slot.first) { return true }
+        if mayBeEmpty, slot.first.hasEpsilon,
+           bracket.followedByAnything || anyTerminalMatches(in: bracket.follow) { return true }
         return false
     }
 
@@ -1279,16 +1264,19 @@ class MessageParser {
         // literal "let" doesn't over-match "letx". The question is about the candidate's TEXT, so
         // `@literalMunch` is not applied: a `@preempt` split piece (`=` from `=/0/`) is shorter
         // than the operator's maximal match, which would otherwise hide the excluded literal.
-        if !cL.excludeBS.isEmpty {
+        if !cL.exclude.isEmpty {
+            let exclusion = exclusion(of: cL)
             matches = matches.filter { m in
-                for eID in cL.excludeBS where eID != cL.nameID && eID != grammar.epsilonID {
-                    // An excluded LITERAL (the keyword case) lexes here with the same start and end
-                    // exactly when the candidate's bytes are that literal, the comparison `lex`
-                    // makes. Asking the text avoids a lex question per keyword.
-                    if case .literal(let literal)? = lexer.terminals[eID] {
-                        if m.end - m.start == literal.count, lexer.bytesMatch(literal, at: m.start) { return false }
-                        continue
+                // An excluded LITERAL (the keyword case) lexes here with the same start and end
+                // exactly when the candidate's bytes are that literal, the comparison `lex` makes.
+                // Only the literals of the candidate's length can be it.
+                let length = m.end - m.start
+                if length < exclusion.literalsByLength.count {
+                    for literal in exclusion.literalsByLength[length] where lexer.bytesMatch(literal, at: m.start) {
+                        return false
                     }
+                }
+                for eID in exclusion.others {
                     let excluded = exclusionLex(at: cI, terminalID: eID,
                                                 suppressesLeadingTrivia: cL.suppressesLeadingTrivia)
                     for em in excluded where em.start == m.start && em.end == m.end {
@@ -1313,8 +1301,31 @@ class MessageParser {
         return result
     }
 
+    /// A terminal slot's exclusion (`---( … )`), sorted for `tokenMatch`: its excluded literals by
+    /// byte length, and its other excluded terminals. Built per parser on first use (the literals'
+    /// bytes are the lexer's).
+    struct Exclusion {
+        var literalsByLength: [[[UInt8]]] = []
+        var others: [Int] = []
+    }
+
+    final func exclusion(of slot: GrammarNode) -> Exclusion {
+        if let known = exclusions[slot.number] { return known }
+        var exclusion = Exclusion()
+        for eID in slot.exclude where eID != slot.nameID {
+            if case .literal(let literal)? = lexer.terminals[eID] {
+                while exclusion.literalsByLength.count <= literal.count { exclusion.literalsByLength.append([]) }
+                exclusion.literalsByLength[literal.count].append(literal)
+            } else {
+                exclusion.others.append(eID)
+            }
+        }
+        exclusions[slot.number] = exclusion
+        return exclusion
+    }
+
     /// Test whether a continuation grammar slot can proceed with input at the
-    /// given position. Used to suppress descriptors in leave/leaveBracket/pop replay
+    /// given position. Used to suppress descriptors on a return (`resume`)
     /// when the continuation cannot match. Conservative: returns true for
     /// nullable, END, EPS, and zero-width boundaries to avoid false rejections.
     func continuationViable(continuation start: GrammarNode, at position: CharPosition) -> Bool {
@@ -1327,15 +1338,12 @@ class MessageParser {
         // Structural nodes that don't consume input are always viable
         if continuation.kind == .END || continuation.kind == .EPS || continuation.kind == .B { return true }
         // Nullable continuation: can't determine without enclosing FOLLOW context
-        if continuation.firstBS.contains(grammar.epsilonID) { return true }
-        // Per-terminal LCNP iteration over FIRST(continuation)
-        for kID in continuation.firstBS {
-            if kID == grammar.epsilonID { continue }
-            if !cachedLex(
-                at: position,
-                terminalID: kID,
-                suppressesLeadingTrivia: suppressesLeadingTriviaForPrediction(slot: continuation, terminalID: kID)
-            ).isEmpty { return true }
+        if continuation.first.hasEpsilon { return true }
+        // FIRST word-wise (`anyLexes`), the rare terminals predicted without their leading trivia
+        // one by one.
+        if anyLexes(continuation.first, except: continuation.firstSlow, at: position) { return true }
+        for kID in continuation.firstSlow where !cachedLex(at: position, terminalID: kID, suppressesLeadingTrivia: true).isEmpty {
+            return true
         }
         return false
     }

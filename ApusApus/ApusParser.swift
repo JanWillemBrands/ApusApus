@@ -129,11 +129,11 @@ class ApusParser {
         }
         grammar.nodeCount = build.nodeCounter
         
-        grammar.root.follow.insert("○")
+        grammar.root.follow.insert(grammar.eosID)
         grammar.finalizeSymbolTable()
         grammar.assignNameIDs()
         
-        if DUMP { print("start symbol '\(grammar.startSymbol)' first:", grammar.root.first, "follow:", grammar.root.follow) }
+        if DUMP { print("start symbol '\(grammar.startSymbol)' first:", grammar.names(of: grammar.root.first), "follow:", grammar.names(of: grammar.root.follow)) }
         
         var oldSize = 0
         var newSize = 0
@@ -168,7 +168,7 @@ class ApusParser {
         // specification rules such a grammar out (Bend/PREFER.bend, `noPreferenceCycle`). Refuse it.
         let preferenceCycles = grammar.diagnosePreferenceCycles()
         if !preferenceCycles.isEmpty { throw ApusParserError.preferenceCycle(findings: preferenceCycles) }
-        try grammar.populateBitSets()
+        try grammar.populatePrediction()
         
         return grammar
     }
@@ -895,7 +895,7 @@ class ApusParser {
                 // User-grammar literal terminals are now keyed by their full quoted form
                 // (see literal()), so we record the same form here.
                 if !token.stripped.isEmpty {
-                    node.exclude.insert(String(token.image))
+                    node.excludeNames.insert(String(token.image))
                 }
             }
         }
@@ -955,7 +955,7 @@ class ApusParser {
         func visit(_ node: GrammarNode?) throws {
             guard let node, seen.insert(ObjectIdentifier(node)).inserted else { return }
             for name in node.excludeSetReferences {
-                node.exclude.formUnion(try members(of: name))
+                node.excludeNames.formUnion(try members(of: name))
             }
             switch node.boundaryPredicate {
             case .tokenLookahead(let positive, let kinds)?:

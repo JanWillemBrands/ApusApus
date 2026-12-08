@@ -208,6 +208,31 @@ clear than the explicit productions they replaced.
 point. Similar-looking rules with distinct contextual constraints are often clearer when written
 explicitly.
 
+## Lazy CNP and the factored cover in ApusApus — *ported 2026-12-06, reverted 2026-12-07*
+
+**What it was.** Lazy CNP runs a GLL parse like plain recursive descent while only one alternative
+fits: a call gets a private cluster with one return edge and no descriptor, and the open calls
+become shared CNP clusters only at a split. The factored cover rewrites the grammar the engine
+runs (left factoring, inlining of leading nonterminals, left recursion as a loop) while every
+yield still lands on the grammar as written. Both were built in tinyGLL and proven in Bend (lazy
+CNP complete and finishing, the rewrites covers), then ported to ApusApus, where they passed the
+full suite.
+
+**Why it died.** On Swift it gained too little to carry its machinery. On the frozen benchmark lazy
+CNP alone saved memory (−30%) but no time, and the cover saved 11%: 3.61 s → 2.63 s overall. That
+was against prediction fixes, found during the port, which needed neither and alone gave 3.61 s →
+2.92 s (2.77 s with one set representation). Swift's grammar is genuinely locally
+nondeterministic: about 10 descriptors per token after all factoring, against 0.04 per character
+in tinyGLL's small language, where lazy CNP shone. What remains is per-token work (lexing,
+prediction, yields) and Swift's constant factors, which no change of algorithm removes.
+
+**The lesson.** Measure where the time goes on the real grammar before porting a design proven on
+a small one: a fast path pays only where paths do not split, and a 40,000-to-1 drop in
+descriptors was 1.9× in time even in tinyGLL. The cheap, general fixes found on the way (prediction
+as a word-wise AND with per-position lex bits; error bookkeeping on IDs) stayed. The design,
+results and tutorial are archived in `LazyCNP.md`; the port itself in
+`tools/perf/lazycnp-port-2026-12-06.patch`.
+
 ## Shorter obituaries
 
 | Idea | What it was | Why it died / replacement |

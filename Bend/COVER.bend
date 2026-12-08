@@ -7,7 +7,7 @@ import ./CORE.bend as Core
 # input, whose steps, carried back to G by a map, include the steps of the G tree. Then a parser
 # that finds every step of every parse tree of F finds, through the map, every step of every
 # parse tree of G (cover_every_parse_step), and covers compose (covers_chain). LazyCNP.md,
-# section 9 item 9: the factored grammar the engines run on is reached from the grammar as
+# section 2: the factored grammar the engines run on is reached from the grammar as
 # written by two primitives, each a cover:
 #
 #   inline     X = Y γ   with Y = β₁ | … | βₘ   becomes   X = β₁ γ | … | βₘ γ
@@ -15,7 +15,7 @@ import ./CORE.bend as Core
 #   abstract   X = α γ₁ | … | α γₘ   becomes   X = α N,  N = γ₁ | … | γₘ
 #              (left factoring: the alternates share α, N is a new nonterminal)
 #
-# and left recursion runs as a loop (LazyCNP.md, section 10), with two more:
+# and left recursion runs as a loop (LazyCNP.md, section 2), with two more:
 #
 #   group      X = β₁ | … | βₙ   becomes   X = B,  B = β₁ | … | βₙ
 #   loop       X = B | X R   becomes   X = B L,  L = R L | ε

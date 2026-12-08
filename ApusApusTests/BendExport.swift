@@ -492,7 +492,7 @@ struct BendCheck {
         try compare(tc, oracle: false)
     }
 
-    /// Swift's own steps pass the check by need (`Bend/STEPCHECK.bend`, LazyCNP.md section 8,
+    /// Swift's own steps pass the check by need (`Bend/STEPCHECK.bend`, LazyCNP.md section 5,
     /// item 7): every step the GLL rules ask for, given Swift's steps, is there, so no step of a
     /// parse tree is missing, however Swift computed them. A failure names the steps Swift lacks.
     @Test(arguments: cases)

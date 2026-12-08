@@ -7,7 +7,6 @@
 
 import OSLog
 import Foundation
-import BitCollections
 
 // The same letters mean different things in a descriptor and in a BinarySpan:
 //   descriptor  (L, k, i):  k = cluster index,  i = input index

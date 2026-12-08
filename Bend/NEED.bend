@@ -7,7 +7,7 @@ import ./TABLES.bend as T
 import ./PREDICT.bend as Pr
 import ./VIEW.bend as View
 
-# NEED-AWARE SEEDING (LazyCNP.md, section 8, item 6b). A call is started with the productions its
+# NEED-AWARE SEEDING (LazyCNP.md, section 5). A call is started with the productions its
 # caller's need admits: a caller that must read something gets only the productions whose FIRST
 # holds the next token; any other caller also those that start through FOLLOW. A cluster's
 # productions are the union of what its callers asked for, the root's those of a caller that

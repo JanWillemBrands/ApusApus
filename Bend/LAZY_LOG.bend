@@ -8,7 +8,7 @@ import ./PREDICT.bend as Pr
 import ./LAZY.bend as Lz
 import ./RUN.bend as Run
 
-# THE LAZY PARSER'S RUN, LOGGED (LazyCNP.md, section 8, item 4, stage 1). Not part of the gates
+# THE LAZY PARSER'S RUN, LOGGED (LazyCNP.md, section 5). Not part of the gates
 # and not trusted: a copy of LAZY.bend's engine that also records, as ghost data the engine never
 # reads, every item it looks at with the open calls above it (V) and every stamp with the open
 # calls of the run that earned it (S). The checks below are what the completeness walk (stage 2)

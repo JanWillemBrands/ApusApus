@@ -15,7 +15,7 @@ import ./PROOF_LAZY_STATE.bend as St
 import ./PROOF_BUDGET.bend as B
 import ./VIEW.bend as View
 
-# THE INLINE RUN KEEPS THE LOG'S INVARIANT (LazyCNP.md, section 8, item 4, stage 3). At every
+# THE INLINE RUN KEEPS THE LOG'S INVARIANT (LazyCNP.md, section 5). At every
 # item the run visits, the rules of all earlier visits hold against the log with this visit
 # added; and every call open on the current stack (OccT) started with its one production, has
 # not ended, read only at positions from its start to here, called nothing by GLL, and has no

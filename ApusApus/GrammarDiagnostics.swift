@@ -37,8 +37,7 @@ extension GrammarNode {
                 // look-through tokens from the continuation, which would cause
                 // false conflicts.
                 if let production = alt, production.isNullable {
-                    let definitionFirst = production.first.subtracting([""])
-                    ambiguous = definitionFirst.intersection(follow)
+                    ambiguous = production.first.terminals.intersection(follow)
                 }
             } else { // lhs
                 if !handleAlternatesAmbiguity() { subtreeIsLL1 = false }
@@ -61,26 +60,20 @@ extension GrammarNode {
         // ambiguity set of KLN and POS is the intersection of follow(KLN) with the union of the pairwise intersections of all its first(ALT)'s ('duplicates')
         var subtreeIsLL1 = true
 
-        var occurances: [String:Int] = [:]
-        // count occurances in firsts
+        // A terminal (or ε) in two alternates' FIRST is ambiguous: what one alternate's FIRST adds
+        // to those seen before it overlaps them in `seen`.
+        var seen = TerminalSet()
         var current = self.alt
         while let altNode = current {
             if current?.verifyLL1() == false { subtreeIsLL1 = false }
-            for element in altNode.first {
-                occurances[element, default: 0] += 1
-            }
+            ambiguous.formUnion(seen.intersection(altNode.first))
+            seen.formUnion(altNode.first)
             current = altNode.alt
         }
-        // count occurances in follow only when this node can derive ε,
+        // FOLLOW competes only when this node can derive ε,
         // because a token in FOLLOW then competes with the alternates' FIRST tokens
         if isNullable {
-            for element in follow {
-                occurances[element, default: 0] += 1
-            }
-        }
-        // keep only duplicated occurances
-        for (element, count) in occurances where count > 1 {
-            ambiguous.insert(element)
+            ambiguous.formUnion(seen.intersection(follow))
         }
         if !ambiguous.isEmpty {
             subtreeIsLL1 = false
@@ -113,19 +106,20 @@ extension GrammarNode {
         identifierKeywordConflict()
     }
 
-    func possibleMatch(of tokenType: String, with: String) -> Bool {
-        return true
-    }
-    
     func possibleIdentifier(_ element: String) -> Bool {
         let startsWithLetter = element.first?.isLetter ?? false
         let isLiteral = GrammarNode.grammar?.terminals[element]?.isLiteral == true
         return startsWithLetter && isLiteral
     }
-    
+
+    /// The names of a set's terminals (`Grammar.names(of:)`).
+    private func names(_ set: TerminalSet) -> Set<String> {
+        GrammarNode.grammar?.names(of: set) ?? []
+    }
+
     func identifierKeywordConflict() {
-        if first.contains("plainIdentifier") {
-            let overlap = Set(first.filter { possibleIdentifier($0) })
+        if names(first).contains("plainIdentifier") {
+            let overlap = Set(names(first).filter { possibleIdentifier($0) })
             if !overlap.isEmpty {
                 print("Schrödinger NODE plainIdentifier ~ \(overlap.sorted())\n  \(self.ebnfDot())")
             }
@@ -143,10 +137,10 @@ extension GrammarNode {
         while let altNode = current {
             current?.detectSchrödingerConflict()
 //            Logger.grammar.debug("ALT: \(altNode.first.sorted())")
-            if first.contains("plainIdentifier") {
+            if names(first).contains("plainIdentifier") {
                 schrödingerAlert = true
             } else {
-                for element in altNode.first {
+                for element in names(altNode.first) {
                     if possibleIdentifier(element) {
                         conflicts.insert(element)
                     }
@@ -158,10 +152,10 @@ extension GrammarNode {
         // inspect elements in follow only when this node can derive ε,
         // because a token in FOLLOW then competes with the alternates' FIRST tokens
         if isNullable {
-            if follow.contains("plainIdentifier") {
+            if names(follow).contains("plainIdentifier") {
                 schrödingerAlert = true
             } else {
-                for element in follow {
+                for element in names(follow) {
                     if possibleIdentifier(element) {
                         conflicts.insert(element)
                     }

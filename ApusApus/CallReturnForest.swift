@@ -90,121 +90,68 @@ extension MessageParser {
         addDescriptorsForAlternates(X: target, k: i, i: i)
     }
 
-    // Paper: call(L, i, j) — `enter()`: enter a nonterminal (paper §5.3.1, where "L is Y ::= αX·β":
-    // the slot with the dot AFTER the called nonterminal). The paper labels both the CRF
-    // node and the BSR element with that slot.
+    // Paper: call(L, i, j) — `call(_:)`: enter X, a definition (cL.alt for a nonterminal slot) or a
+    // bracket (cL itself), from the slot cL (paper §5.3.1, where "L is Y ::= αX·β": the slot with
+    // the dot AFTER the called nonterminal). The paper labels both the CRF node and the BSR element
+    // with that slot.
     //
-    // The return edge here stores the RHS nonterminal node itself — the dot BEFORE — so
-    // that one stored node serves both uses on the way back out (see leave):
+    // The return edge here stores the calling node itself — the dot BEFORE — so that one stored
+    // node serves both uses on the way back out (see `resume`):
     //   edge.slot        is the yield key   (paper: bsrAdd(L, ...))
     //   edge.slot.seq!   is the paper's L   (paper: dscAdd(L, ...))
     // Storing the paper's L instead would need a backward link to recover the nonterminal
     // for the yield. node ↔ node.seq is a bijection, so this is a relabeling, not a
     // difference — but note that yields are therefore keyed one `.seq` link earlier than
     // the BSR elements in the paper's worked examples.
-    func enter() {
-        // cL points to the RHS nonterminal node
-        // cL.alt points to the LHS nonterminal node
-
-        // Create the return edge: (L=cL, i=cU)
+    func call(_ X: GrammarNode) {
         let returnEdge = ParsePosition(slot: cL, index: cU)
-
-        // Find or create the cluster node for (X=cL.alt!, k=cI)
-        let clusterKey = ParsePosition(slot: cL.alt!, index: cI)
-
+        let clusterKey = ParsePosition(slot: X, index: cI)
         if let existingCluster = crf[clusterKey] {
             if existingCluster.returns.insert(returnEdge).inserted {
                 for pop in existingCluster.pops {
-                    if continuationViable(continuation: cL.seq!, at: pop) {
-                        addDescriptor(L: cL.seq!, k: cU, i: pop)
-                        addYield(L: cL, i: cU, k: cI, j: pop)
-                    } else {
-                        recordSuppressedContinuation(cL.seq!, at: pop)
-                        suppressedDescriptorCount += 1
-                    }
+                    resume(returnEdge, pivot: cI, at: pop)
                 }
             }
         } else {
             let newCluster = ParseCluster()
             crf[clusterKey] = newCluster
             newCluster.returns.insert(returnEdge)
-            addDescriptorsForAlternates(X: cL.alt!, k: cI, i: cI)
+            addDescriptorsForAlternates(X: X, k: cI, i: cI)
         }
     }
 
-    // Paper: rtn(X, k, j) — `leave(X:)`: return from a nonterminal
-    func leave(X: GrammarNode) {
+    // Paper: rtn(X, k, j) — `leave(_:)`: return from X, the current cluster's definition or bracket.
+    func leave(_ X: GrammarNode) {
         let clusterKey = ParsePosition(slot: X, index: cU)
         guard let cluster = crf[clusterKey] else { return }
-
-        if cluster.pops.insert(cI).inserted {
-            for returnEdge in cluster.returns {
-                if continuationViable(continuation: returnEdge.slot.seq!, at: cI) {
-                    addDescriptor(L: returnEdge.slot.seq!, k: returnEdge.index, i: cI)
-                    addYield(L: returnEdge.slot, i: returnEdge.index, k: cU, j: cI)
-                } else {
-                    recordSuppressedContinuation(returnEdge.slot.seq!, at: cI)
-                    suppressedDescriptorCount += 1
-                }
-            }
+        guard cluster.pops.insert(cI).inserted else { return }
+        for returnEdge in cluster.returns {
+            resume(returnEdge, pivot: cU, at: cI)
+        }
+        if X.kind.isClosure {
+            // KLN/POS re-entry: iterate the body from `cI`, returning to the SAME
+            // cluster (`k = cU`, the closure's start). One CRF node per closure —
+            // the native-EBNF model (GLL Syntax Analysers for EBNF Grammars §4.3:
+            // a single GSS node, looped, `pop` offered each iteration). Replaces
+            // the old per-iteration cluster + `returns` snapshot, which cost O(N)
+            // CRF nodes AND was order-dependent (the snapshot missed return edges
+            // that arrived after it). The DerivationBuilder reconstructs iteration
+            // boundaries by re-tiling the BODY yields, so it never reads the
+            // closure node's own yields — this change is tree-invariant.
+            addDescriptorsForAlternates(X: X, k: cU, i: cI)
         }
     }
 
-    // enterBracket — enter a bracket (DO, OPT, KLN, POS)
-    // Similar to enter() but the bracket node IS the "nonterminal" — no indirection through .alt
-    func enterBracket(bracket: GrammarNode) {
-        let returnEdge = ParsePosition(slot: bracket, index: cU)
-        let clusterKey = ParsePosition(slot: bracket, index: cI)
-
-        if let existingCluster = crf[clusterKey] {
-            if existingCluster.returns.insert(returnEdge).inserted {
-                for pop in existingCluster.pops {
-                    if continuationViable(continuation: bracket.seq!, at: pop) {
-                        addDescriptor(L: bracket.seq!, k: cU, i: pop)
-                        addYield(L: bracket, i: cU, k: cI, j: pop)
-                    } else {
-                        recordSuppressedContinuation(bracket.seq!, at: pop)
-                        suppressedDescriptorCount += 1
-                    }
-                }
-            }
+    // A return along `edge` of a call made at `pivot` that ended at `j`: the caller goes on after
+    // the call, if its continuation can start at `j`.
+    private func resume(_ edge: ParsePosition, pivot: CharPosition, at j: CharPosition) {
+        let continuation = edge.slot.seq!
+        if continuationViable(continuation: continuation, at: j) {
+            addDescriptor(L: continuation, k: edge.index, i: j)
+            addYield(L: edge.slot, i: edge.index, k: pivot, j: j)
         } else {
-            let newCluster = ParseCluster()
-            crf[clusterKey] = newCluster
-            newCluster.returns.insert(returnEdge)
-            addDescriptorsForAlternates(X: bracket, k: cI, i: cI)
-        }
-    }
-
-    // leaveBracket — return from a bracket
-    // Similar to leave() but also handles KLN/POS re-entry
-    func leaveBracket(bracket: GrammarNode) {
-        let clusterKey = ParsePosition(slot: bracket, index: cU)
-        guard let cluster = crf[clusterKey] else { return }
-
-        if cluster.pops.insert(cI).inserted {
-            for returnEdge in cluster.returns {
-                if continuationViable(continuation: returnEdge.slot.seq!, at: cI) {
-                    addYield(L: returnEdge.slot, i: returnEdge.index, k: cU, j: cI)
-                    addDescriptor(L: returnEdge.slot.seq!, k: returnEdge.index, i: cI)
-                } else {
-                    recordSuppressedContinuation(returnEdge.slot.seq!, at: cI)
-                    suppressedDescriptorCount += 1
-                }
-            }
-
-            if bracket.kind.isClosure {
-                // KLN/POS re-entry: iterate the body from `cI`, returning to the SAME
-                // cluster (`k = cU`, the closure's start). One CRF node per closure —
-                // the native-EBNF model (GLL Syntax Analysers for EBNF Grammars §4.3:
-                // a single GSS node, looped, `pop` offered each iteration). Replaces
-                // the old per-iteration cluster + `returns` snapshot, which cost O(N)
-                // CRF nodes AND was order-dependent (the snapshot missed return edges
-                // that arrived after it). The DerivationBuilder reconstructs iteration
-                // boundaries by re-tiling the BODY yields, so it never reads the
-                // closure node's own yields — this change is tree-invariant.
-                addDescriptorsForAlternates(X: bracket, k: cU, i: cI)
-            }
+            recordSuppressedContinuation(continuation, at: j)
+            suppressedDescriptorCount += 1
         }
     }
 }

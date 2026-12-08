@@ -9,7 +9,7 @@ import ./PREDICT.bend as Pr
 import ./EBNF.bend as E
 import ./NEED.bend as N
 
-# CHECKING SWIFT APUS'S STEPS, NOT RECOMPUTING THEM (LazyCNP.md, section 8, item 7). Swift Apus's
+# CHECKING SWIFT APUS'S STEPS, NOT RECOMPUTING THEM (LazyCNP.md, section 5). Swift Apus's
 # steps, mapped to the core grammar (towards Swift, EBNF.bend), are checked by the check by need
 # (NEED.bend): when they pass, no step of a parse tree is missing (`need_every_parse_step`),
 # however Swift computed them. When they do not, the report names the steps the GLL rules ask for

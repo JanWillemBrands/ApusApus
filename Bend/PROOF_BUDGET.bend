@@ -10,7 +10,7 @@ import ./VIEW.bend as View
 import ./PROOF_COUNT.bend as C
 import ./PROOF_RUN.bend as R
 
-# ONE INLINE RUN OF THE LAZY PARSER ENDS WITHIN ITS BUDGET (LazyCNP.md, section 8, item 4). With
+# ONE INLINE RUN OF THE LAZY PARSER ENDS WITHIN ITS BUDGET (LazyCNP.md, section 5). With
 # fuel at least the potential below, `inline` is never cut: every transition lowers it.
 #
 #   phi = 3 + (3 per item left in the current production and in every open caller,

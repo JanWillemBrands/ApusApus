@@ -8,7 +8,7 @@ import ./LAZY_LOG.bend as Lg
 import ./PROOF_GLL.bend as G
 import ./PROOF_COUNT.bend as C
 
-# THE LAZY PARSER'S RUN MISSES NOTHING, GIVEN ITS LOG'S CHECKS (LazyCNP.md, section 8, item 4,
+# THE LAZY PARSER'S RUN MISSES NOTHING, GIVEN ITS LOG'S CHECKS (LazyCNP.md, section 5,
 # stage 2). PROOF_GLL's walk down a parse tree, through what lazy CNP visited instead of through
 # a closed state: each tree position is a visited item, under the open calls above it; a call
 # made in place is walked under one more open call, and its end returns to the caller there (by

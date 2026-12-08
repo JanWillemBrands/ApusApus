@@ -16,7 +16,7 @@ import ./SUPPORT.bend as Sup
 # this position: left recursion), the open calls become clusters with one return edge each,
 # and GLL calls the nonterminal as usual: a split.
 #
-# Two rules bound the work (LazyCNP.md, section 6, the bound), as in tinyGLL's LazyCNP.swift:
+# Two rules bound the work (LazyCNP.md, section 4, the bound), as in tinyGLL's LazyCNP.swift:
 # - the frontier: a path goes fast only beyond the positions earlier paths went fast at, so no
 #   call runs fast on two paths;
 # - the empty stamp: a call run in place that returned having read nothing is stamped with its
@@ -24,7 +24,7 @@ import ./SUPPORT.bend as Sup
 #
 # What it hands out are its steps, checked closed by VIEW.bend; when they do not pass it gives
 # no answer. That it always answers (with enough fuel it finishes, `lazy_finishes`; its steps
-# always pass) is the open answer law, LazyCNP.md, section 8, item 4.
+# always pass) is the open answer law, LazyCNP.md, section 5.
 
 # A call made in place: nonterminal x called at `start` for the caller `edge`.
 type Open is Data:
@@ -185,7 +185,7 @@ def lazyWith(+fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: 
 
 # THE LAZY PARSER: the LL(1) tables, then lazy CNP with them, and the steps it finishes with.
 # There is no step check and no fallback: `lazy_complete` proves its steps hold every parse
-# tree's, and `lazy_parser_answers` that it answers with enough fuel (LazyCNP.md, section 8, item 4).
+# tree's, and `lazy_parser_answers` that it answers with enough fuel (LazyCNP.md, section 5).
 def lazySteps(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Maybe<&2, +List<Core.Bsr>>:
   +f = fuel
   +nulls = Sets.growNulls(f, grammar, [])

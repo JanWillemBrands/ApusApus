@@ -1,0 +1,1819 @@
+diff --git a/ApusApus.xcodeproj/project.pbxproj b/ApusApus.xcodeproj/project.pbxproj
+index 6b51a5b5..5e2d17a1 100644
+--- a/ApusApus.xcodeproj/project.pbxproj
++++ b/ApusApus.xcodeproj/project.pbxproj
+@@ -456,26 +456,26 @@
+ 				4E6A54AA3065402D00E5D955 /* AGENTS.md */,
+ 				4E6A54AE3065402D00E5D955 /* claude.md */,
+ 				4E6A54AF3065402D00E5D955 /* codex.md */,
+-				4E13E97B30B6D1F100466C0C /* lazyCNPtutorial.md */,
+ 				4E13816330B1D41300466C0C /* LazyCNP.md */,
++				4E13E97B30B6D1F100466C0C /* lazyCNPtutorial.md */,
+ 				4E1316B130AF61D700466C0C /* README.md */,
+ 				4E6A54C13065402D00E5D955 /* TESTING.md */,
+ 				4E6A54C33065402D00E5D955 /* TODO.md */,
++				4E13E99530C1F21C00466C0C /* lazyCNPtutorial.pdf */,
+ 				4EA325AD3067D4C60036FCEA /* ApusApusTests.xctestplan */,
+ 				000000000000000000000010 /* ApusApus */,
+ 				4E5D011D305AB8330025E456 /* ApusApusTests */,
+ 				4E6A54A9306539A900E5D955 /* articles */,
+ 				4ED4503B308CD03A0059B10E /* Bend */,
+ 				4E6A54C530654F3500E5D955 /* documentation */,
+-				4E13E98530B7A02B00466C0C /* tinyGLLTests */,
+ 				4E782D1330655CB60092C2C7 /* Frameworks */,
+ 				4E6A546A3065387400E5D955 /* grammars */,
+ 				000000000000000000000020 /* Products */,
+ 				4E6A55FA3065518700E5D955 /* SwiftSyntaxFuzzer */,
+ 				4E5D0128305AC2110025E456 /* tinyGLL */,
+ 				4E6A72B63065537D00E5D955 /* tinyGLL-generated */,
++				4E13E98530B7A02B00466C0C /* tinyGLLTests */,
+ 				4E6A55D43065505C00E5D955 /* tools */,
+-				4E13E99530C1F21C00466C0C /* lazyCNPtutorial.pdf */,
+ 			);
+ 			sourceTree = "<group>";
+ 		};
+diff --git a/ApusApus/BinarySubtreeRepresentation.swift b/ApusApus/BinarySubtreeRepresentation.swift
+index 26a72d1c..5fde0b74 100644
+--- a/ApusApus/BinarySubtreeRepresentation.swift
++++ b/ApusApus/BinarySubtreeRepresentation.swift
+@@ -27,6 +27,11 @@ extension MessageParser {
+     // Paper: bsrAdd(X ::= α·β, i, k, j) — add BSR element to the yield
+     func addYield(L: GrammarNode, i: CharPosition, k: CharPosition, j: CharPosition) {
+         let triple = BinarySpan(i: i, k: k, j: j)
++        // A shared node of the factored engine (Factor.swift) writes on each node it stands for.
++        if !L.yieldOrigins.isEmpty {
++            for origin in L.yieldOrigins { addYield(L: origin, i: i, k: k, j: j) }
++            return
++        }
+         if yields[L.number].isEmpty { touchedYieldNodes.append(L.number) }
+         if yields[L.number].insert(triple).inserted {
+             yieldCount += 1
+diff --git a/ApusApus/CallReturnForest.swift b/ApusApus/CallReturnForest.swift
+index b93f58b0..f9cd6b2d 100644
+--- a/ApusApus/CallReturnForest.swift
++++ b/ApusApus/CallReturnForest.swift
+@@ -16,7 +16,7 @@ import OSLog
+ import Foundation
+ 
+ 
+-// Lightweight value type for CRF dictionary keys and return edges.
++// Lightweight value type for CRF dictionary keys.
+ // Matches the paper's crfNode (L, i).
+ struct ParsePosition: Hashable, CustomStringConvertible {
+     let slot: GrammarNode
+@@ -26,13 +26,44 @@ struct ParsePosition: Hashable, CustomStringConvertible {
+     var ebnfDot: String { "\(slot.ebnfDot()),\(index)" }
+ }
+ 
+-// Cluster node in the CRF. Mutable, identity-based.
+-// Represents clusterNode (X, k) from the paper. The (X, k) label is the `crf`
+-// dictionary key (a ParsePosition), so it is not duplicated here — what a cluster
+-// adds over its identity is these two sets.
++// Cluster node in the CRF: clusterNode (X, k) of the paper, X a definition (LHS nonterminal) or a
++// bracket, k where it was called. Mutable, identity-based. The parser carries the current one in
++// `cC` (LazyCNP.md, section 12), so a return goes to its caller's cluster without a lookup.
++//
++// Lazy CNP: a cluster is registered in `crf` only when it can be shared. A call run in place
++// (fast mode) gets a PRIVATE cluster: not in `crf`, its one return edge kept here, no pops. Only
++// the current path uses it; a split registers it with its whole open path (`registerPath`).
+ final class ParseCluster {
+-    var returns: Set<ParsePosition> = []
+-    var pops: Set<CharPosition> = []   // Paper: P — contingent returns
++    let node: GrammarNode               // X: the definition or bracket
++    let start: CharPosition             // k
++    var returns: Set<ReturnEdge> = []
++    var pops: Set<CharPosition> = []    // Paper: P — contingent returns
++    var privateEdge: ReturnEdge?        // set while private: the one caller
++
++    init(_ node: GrammarNode, at start: CharPosition) {
++        self.node = node
++        self.start = start
++    }
++
++    var key: ParsePosition { ParsePosition(slot: node, index: start) }
++}
++
++// A return edge: the calling node (the RHS nonterminal or bracket, the dot BEFORE the call; see
++// `enter`) and the caller's cluster. The caller's cluster index is the paper's return index.
++struct ReturnEdge: Hashable {
++    let slot: GrammarNode
++    let caller: ParseCluster
++
++    var index: CharPosition { caller.start }
++
++    static func == (lhs: ReturnEdge, rhs: ReturnEdge) -> Bool {
++        lhs.slot === rhs.slot && lhs.caller === rhs.caller
++    }
++
++    func hash(into hasher: inout Hasher) {
++        hasher.combine(slot)
++        hasher.combine(ObjectIdentifier(caller))
++    }
+ }
+ 
+ 
+@@ -40,8 +71,8 @@ final class ParseCluster {
+ 
+ extension MessageParser {
+ 
+-    // Paper: ntAdd(X, j) — add descriptors for all alternates of a bracket/nonterminal
+-    func addDescriptorsForAlternates(X: GrammarNode, k: CharPosition, i: CharPosition) {
++    // The alternates of X (a definition or bracket, called at k) that can start at i.
++    func viableAlternates(of X: GrammarNode, k: CharPosition, i: CharPosition) -> [GrammarNode] {
+         // Hot path: a `switch`, not `[…].contains`, so the always-on check allocates nothing.
+         let isBracket: Bool
+         switch X.kind {
+@@ -63,10 +94,9 @@ extension MessageParser {
+         default: mayBeEmpty = true
+         }
+         var selected: [GrammarNode] = []
+-        var current = X.alt
++        var current = X.engineAlt ?? X.alt
+         while let alt = current {
+             if viable(slot: alt, bracket: X, mayBeEmpty: mayBeEmpty) {
+-                addDescriptor(L: alt.seq!, k: k, i: i)
+                 selected.append(alt)
+             }
+             current = alt.alt
+@@ -75,6 +105,15 @@ extension MessageParser {
+         if selected.isEmpty, X.kind == .N {
+             recordMismatch(expected: X.first, at: i, slot: X)
+         }
++        return selected
++    }
++
++    // Paper: ntAdd(X, j) — add descriptors for all alternates of a bracket/nonterminal,
++    // X and its index k being the cluster's.
++    func addDescriptorsForAlternates(cluster: ParseCluster, i: CharPosition) {
++        for alt in viableAlternates(of: cluster.node, k: cluster.start, i: i) {
++            addDescriptor(L: alt.seq!, cluster: cluster, i: i)
++        }
+     }
+ 
+     /// A parse predicate's question "does `target` derive a prefix of the rest from `i`?", asked of
+@@ -85,9 +124,14 @@ extension MessageParser {
+     /// unless the parse uses them, and `YieldGraph` removes them.
+     func probe(_ target: GrammarNode, at i: CharPosition) {
+         let key = ParsePosition(slot: target, index: i)
++        // The call may be open in place on the current path (a private cluster): then it is the
++        // cluster that answers, registered with its path, never a second one at the same key.
++        if crf[key] == nil && openOnPath(target, at: i) { registerPath(from: cC) }
+         guard crf[key] == nil else { return }
+-        crf[key] = ParseCluster()
+-        addDescriptorsForAlternates(X: target, k: i, i: i)
++        let cluster = ParseCluster(target, at: i)
++        crf[key] = cluster
++        watermark = max(watermark, i)         // a fast call there must find it
++        addDescriptorsForAlternates(cluster: cluster, i: i)
+     }
+ 
+     // Paper: call(L, i, j) — `enter()`: enter a nonterminal (paper §5.3.1, where "L is Y ::= αX·β":
+@@ -102,95 +146,274 @@ extension MessageParser {
+     // for the yield. node ↔ node.seq is a bijection, so this is a relabeling, not a
+     // difference — but note that yields are therefore keyed one `.seq` link earlier than
+     // the BSR elements in the paper's worked examples.
+-    func enter() {
+-        // cL points to the RHS nonterminal node
+-        // cL.alt points to the LHS nonterminal node
+-
+-        // Create the return edge: (L=cL, i=cU)
+-        let returnEdge = ParsePosition(slot: cL, index: cU)
++    // True when the call went in place (fast mode): the current path goes on inside it.
++    func enter() -> Bool {
++        // cL points to the RHS nonterminal node, cL.alt to the LHS nonterminal node
++        call(cL.alt!, from: cL)
++    }
+ 
+-        // Find or create the cluster node for (X=cL.alt!, k=cI)
+-        let clusterKey = ParsePosition(slot: cL.alt!, index: cI)
++    // enterBracket — enter a bracket that must be entered (DO, POS)
++    // Like enter() but the bracket node IS the "nonterminal" — no indirection through .alt
++    func enterBracket(bracket: GrammarNode) -> Bool {
++        // An engine copy (factorForEngine) calls the bracket as written: its cluster and body.
++        call(bracket.yieldOrigins.first ?? bracket, from: bracket)
++    }
+ 
+-        if let existingCluster = crf[clusterKey] {
+-            if existingCluster.returns.insert(returnEdge).inserted {
+-                for pop in existingCluster.pops {
+-                    if continuationViable(continuation: cL.seq!, at: pop) {
+-                        addDescriptor(L: cL.seq!, k: cU, i: pop)
+-                        addYield(L: cL, i: cU, k: cI, j: pop)
+-                    } else {
+-                        recordSuppressedContinuation(cL.seq!, at: pop)
+-                        suppressedDescriptorCount += 1
+-                    }
+-                }
++    // A call of `node` (a definition or a bracket) at cI from `slot` in the current cluster.
++    //
++    // Fast mode (LazyCNP.md, sections 3 and 12): as in recursive descent, run the one viable
++    // alternate in place, on a private cluster, with no descriptor. Only when there is no cluster
++    // for the call (beyond the watermark none can exist), `node` is not already open at cI on the
++    // current path (left recursion needs GLL), and only beyond the prior frontier, where no earlier
++    // path went fast. A call that already ran fast here on this path and read nothing returns as it
++    // did (the empty stamp). Returns true when the path goes on in place.
++    private func call(_ node: GrammarNode, from slot: GrammarNode) -> Bool {
++        let j = cI
++        guard mayGoFast(node, at: j) else {
++            callGeneral(node, from: slot, chosen: nil)
++            return false
++        }
++        if emptyAt[node.number] == j {
++            return returnStamped(slot, at: j)
++        }
++        let alternatives = viableAlternates(of: node, k: j, i: j)
++        switch alternatives.count {
++        case 0:
++            return false                                // nothing fits here: the path ends
++        case 1:
++            lazyStats[4] += 1
++            goPrivate(node, from: slot, into: alternatives[0])
++            return true
++        default:
++            lazyStats[3] += 1
++            if splitDiagnostics {
++                lazyStats[11 + min(sharedPrefix(alternatives), 3)] += 1
++                recordSplitSite(node, alternatives)
+             }
+-        } else {
+-            let newCluster = ParseCluster()
+-            crf[clusterKey] = newCluster
+-            newCluster.returns.insert(returnEdge)
+-            addDescriptorsForAlternates(X: cL.alt!, k: cI, i: cI)
++            callGeneral(node, from: slot, chosen: alternatives)
++            return false
+         }
+     }
+ 
+-    // Paper: rtn(X, k, j) — `leave(X:)`: return from a nonterminal
+-    func leave(X: GrammarNode) {
+-        let clusterKey = ParsePosition(slot: X, index: cU)
+-        guard let cluster = crf[clusterKey] else { return }
+-
+-        if cluster.pops.insert(cI).inserted {
+-            for returnEdge in cluster.returns {
+-                if continuationViable(continuation: returnEdge.slot.seq!, at: cI) {
+-                    addDescriptor(L: returnEdge.slot.seq!, k: returnEdge.index, i: cI)
+-                    addYield(L: returnEdge.slot, i: returnEdge.index, k: cU, j: cI)
++    // enterOptional — enter `[ ]` or `{ }` (OPT, KLN): skipping it is one more way on.
++    func enterOptional(bracket slot: GrammarNode) -> Bool {
++        let j = cI
++        // An engine copy (factorForEngine) calls the bracket as written, and goes on after itself.
++        let bracket = slot.yieldOrigins.first ?? slot
++        let skip = continuationViable(continuation: slot.seq!, at: j)
++        if !skip { recordSuppressedContinuation(slot.seq!, at: j) }
++        var chosen: [GrammarNode]? = nil
++        if mayGoFast(bracket, at: j) {
++            let alternatives = viableAlternates(of: bracket, k: j, i: j)
++            switch alternatives.count + (skip ? 1 : 0) {
++            case 0:
++                return false
++            case 1:
++                lazyStats[5] += 1
++                if skip {
++                    addYield(L: slot, i: cU, k: j, j: j)    // empty bracket BSR
++                    cL = slot.seq!
+                 } else {
+-                    recordSuppressedContinuation(returnEdge.slot.seq!, at: cI)
+-                    suppressedDescriptorCount += 1
++                    goPrivate(bracket, from: slot, into: alternatives[0])
++                }
++                return true
++            default:
++                lazyStats[6] += 1
++                if splitDiagnostics {
++                    lazyStats[11 + min(sharedPrefix(alternatives + (skip ? [bracket.seq!] : [])), 3)] += 1
++                    recordSplitSite(bracket, alternatives + (skip ? [bracket.seq!] : []))
+                 }
++                chosen = alternatives
+             }
+         }
++        if skip {
++            addDescriptor(L: slot.seq!, cluster: cC, i: j)
++            addYield(L: slot, i: cU, k: j, j: j)            // empty bracket BSR
++        }
++        callGeneral(bracket, from: slot, chosen: chosen)
++        return false
+     }
+ 
+-    // enterBracket — enter a bracket (DO, OPT, KLN, POS)
+-    // Similar to enter() but the bracket node IS the "nonterminal" — no indirection through .alt
+-    func enterBracket(bracket: GrammarNode) {
+-        let returnEdge = ParsePosition(slot: bracket, index: cU)
+-        let clusterKey = ParsePosition(slot: bracket, index: cI)
++    // May a call of `node` at j go fast? No cluster there, not open at j on this path, and beyond
++    // the prior frontier.
++    private func mayGoFast(_ node: GrammarNode, at j: CharPosition) -> Bool {
++        // TEMP diagnostics
++        if plainEngineForAB { return false }
++        if j <= frontier, let owner = fastOwner[ParsePosition(slot: node, index: j)], owner != pathID { lazyStats[0] += 1; return false }
++        if !(j > watermark || crf[ParsePosition(slot: node, index: j)] == nil) { lazyStats[1] += 1; return false }
++        if openOnPath(node, at: j) { lazyStats[2] += 1; return false }
++        return true
++    }
++
++    // Run `alternative` of `node` in place, on a private cluster whose one caller is the current one.
++    private func goPrivate(_ node: GrammarNode, from slot: GrammarNode, into alternative: GrammarNode) {
++        let cluster = ParseCluster(node, at: cI)
++        cluster.privateEdge = ReturnEdge(slot: slot, caller: cC)
++        frontier = max(frontier, cI)
++        fastOwner[cluster.key] = pathID
++        cC = cluster
++        cU = cI
++        cL = alternative.seq!
++    }
+ 
++    // A call by GLL: the caller must be shareable, so its open path is registered first. `chosen`
++    // are the viable alternates when already computed.
++    private func callGeneral(_ node: GrammarNode, from slot: GrammarNode, chosen: [GrammarNode]?) {
++        let j = cI
++        registerPath(from: cC)
++        let returnEdge = ReturnEdge(slot: slot, caller: cC)
++        let clusterKey = ParsePosition(slot: node, index: j)
+         if let existingCluster = crf[clusterKey] {
+             if existingCluster.returns.insert(returnEdge).inserted {
+                 for pop in existingCluster.pops {
+-                    if continuationViable(continuation: bracket.seq!, at: pop) {
+-                        addDescriptor(L: bracket.seq!, k: cU, i: pop)
+-                        addYield(L: bracket, i: cU, k: cI, j: pop)
+-                    } else {
+-                        recordSuppressedContinuation(bracket.seq!, at: pop)
+-                        suppressedDescriptorCount += 1
+-                    }
++                    resume(returnEdge, start: j, end: pop)
+                 }
+             }
+         } else {
+-            let newCluster = ParseCluster()
++            let newCluster = ParseCluster(node, at: j)
+             crf[clusterKey] = newCluster
++            watermark = max(watermark, j)
+             newCluster.returns.insert(returnEdge)
+-            addDescriptorsForAlternates(X: bracket, k: cI, i: cI)
++            if let chosen {
++                for alt in chosen { addDescriptor(L: alt.seq!, cluster: newCluster, i: j) }
++            } else {
++                addDescriptorsForAlternates(cluster: newCluster, i: j)
++            }
++        }
++    }
++
++    // One return: the call on `edge`, made at `start`, has read up to `end`. Go on after the call,
++    // if what follows can start there.
++    private func resume(_ edge: ReturnEdge, start: CharPosition, end: CharPosition) {
++        if continuationViable(continuation: edge.slot.seq!, at: end) {
++            addYield(L: edge.slot, i: edge.index, k: start, j: end)
++            addDescriptor(L: edge.slot.seq!, cluster: edge.caller, i: end)
++        } else {
++            recordSuppressedContinuation(edge.slot.seq!, at: end)
++            suppressedDescriptorCount += 1
++        }
++    }
++
++    // A private cluster returns to its one caller in place, through the same gate as `resume`.
++    private func returnPrivately(_ edge: ReturnEdge) -> Bool {
++        guard continuationViable(continuation: edge.slot.seq!, at: cI) else {
++            recordSuppressedContinuation(edge.slot.seq!, at: cI)
++            suppressedDescriptorCount += 1
++            return false
++        }
++        if cU == cI {
++            emptyAt[cC.node.number] = cI
++            emptyTouched.append(cC.node.number)
+         }
++        addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
++        cC = edge.caller
++        cU = cC.start
++        cL = edge.slot.seq!
++        return true
+     }
+ 
+-    // leaveBracket — return from a bracket
+-    // Similar to leave() but also handles KLN/POS re-entry
+-    func leaveBracket(bracket: GrammarNode) {
+-        let clusterKey = ParsePosition(slot: bracket, index: cU)
+-        guard let cluster = crf[clusterKey] else { return }
++    // A stamped call returns at once, at its own position, as its fast run did on this path.
++    private func returnStamped(_ slot: GrammarNode, at j: CharPosition) -> Bool {
++        guard continuationViable(continuation: slot.seq!, at: j) else {
++            recordSuppressedContinuation(slot.seq!, at: j)
++            suppressedDescriptorCount += 1
++            return false
++        }
++        addYield(L: slot, i: cU, k: j, j: j)
++        cL = slot.seq!
++        return true
++    }
+ 
++    // Is `node` open at j on the current path? Positions never decrease down a path, so only the
++    // private callers that started at j can be it.
++    private func openOnPath(_ node: GrammarNode, at j: CharPosition) -> Bool {
++        var open: ParseCluster? = cC
++        while let c = open, let edge = c.privateEdge, c.start == j {
++            if c.node === node { return true }
++            open = edge.caller
++        }
++        return false
++    }
++
++    // A split: the open calls of the current path, `cluster` and its callers up to the first
++    // registered one, are registered. All of them, not only the innermost: once a split below it
++    // has returned, a call has more than one path, and its completions must be recorded as pops for
++    // the callers that join it later (LazyCNP.md, the 2026-11-22 bug).
++    func registerPath(from cluster: ParseCluster) {
++        var open: ParseCluster? = cluster
++        if cluster.privateEdge != nil { lazyStats[7] += 1 }
++        while let c = open, let edge = c.privateEdge {
++            lazyStats[8] += 1
++            open = edge.caller
++            c.privateEdge = nil
++            let earlier = crf.updateValue(c, forKey: c.key)
++            checkInvariant(earlier == nil, "registerPath: a cluster already exists at \(c.key)")
++            c.returns.insert(edge)
++            watermark = max(watermark, c.start)
++        }
++    }
++
++    // Paper: rtn(X, k, j) — `leave(X:)`: return from a nonterminal (the current cluster's).
++    // True when a private cluster returned in place.
++    func leave(X: GrammarNode) -> Bool {
++        checkInvariant(cC.node === X, "leave(X:) outside X's cluster: \(X)")
++        let cluster = cC!
++        if let edge = cluster.privateEdge {
++            return returnPrivately(edge)
++        }
+         if cluster.pops.insert(cI).inserted {
+             for returnEdge in cluster.returns {
+-                if continuationViable(continuation: returnEdge.slot.seq!, at: cI) {
+-                    addYield(L: returnEdge.slot, i: returnEdge.index, k: cU, j: cI)
+-                    addDescriptor(L: returnEdge.slot.seq!, k: returnEdge.index, i: cI)
++                resume(returnEdge, start: cU, end: cI)
++            }
++        }
++        return false
++    }
++
++    // leaveBracket — return from a bracket (the current cluster's).
++    // Like leave() but also handles KLN/POS re-entry. True when the path goes on in place.
++    func leaveBracket(bracket: GrammarNode) -> Bool {
++        checkInvariant(cC.node === bracket, "leaveBracket outside the bracket's cluster: \(bracket)")
++        let cluster = cC!
++        if let edge = cluster.privateEdge {
++            guard bracket.kind.isClosure else { return returnPrivately(edge) }
++            // A private loop at the end of a round: exit, or another round. Its pops are kept (one
++            // caller, so harmless; right if it is registered later), and a round that ends where an
++            // earlier one did goes no further, as in GLL.
++            guard cluster.pops.insert(cI).inserted else { return false }
++            let exit = continuationViable(continuation: edge.slot.seq!, at: cI)
++            if !exit {
++                recordSuppressedContinuation(edge.slot.seq!, at: cI)
++                suppressedDescriptorCount += 1
++            }
++            let rounds = viableAlternates(of: bracket, k: cU, i: cI)
++            switch rounds.count + (exit ? 1 : 0) {
++            case 0:
++                return false
++            case 1:
++                lazyStats[9] += 1
++                if exit {
++                    addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
++                    cC = edge.caller
++                    cU = cC.start
++                    cL = edge.slot.seq!
+                 } else {
+-                    recordSuppressedContinuation(returnEdge.slot.seq!, at: cI)
+-                    suppressedDescriptorCount += 1
++                    cL = rounds[0].seq!
++                }
++                return true
++            default:
++                lazyStats[10] += 1
++                registerPath(from: cluster)
++                if exit {
++                    addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
++                    addDescriptor(L: edge.slot.seq!, cluster: edge.caller, i: cI)
+                 }
++                for alt in rounds { addDescriptor(L: alt.seq!, cluster: cluster, i: cI) }
++                return false
++            }
++        }
++        if cluster.pops.insert(cI).inserted {
++            for returnEdge in cluster.returns {
++                resume(returnEdge, start: cU, end: cI)
+             }
+ 
+             if bracket.kind.isClosure {
+@@ -203,8 +426,110 @@ extension MessageParser {
+                 // that arrived after it). The DerivationBuilder reconstructs iteration
+                 // boundaries by re-tiling the BODY yields, so it never reads the
+                 // closure node's own yields — this change is tree-invariant.
+-                addDescriptorsForAlternates(X: bracket, k: cU, i: cI)
++                addDescriptorsForAlternates(cluster: cluster, i: cI)
+             }
+         }
++        return false
++    }
++}
++
++/// TEMP: `APUS_PLAIN=1` turns fast mode off (plain GLL on the same code), for an A/B measurement.
++nonisolated(unsafe) let plainEngineForAB = ProcessInfo.processInfo.environment["APUS_PLAIN"] == "1"
++
++// TEMP diagnostics: how many leading symbols do the alternates of a split share (the factored
++// cover's keys: a terminal by name, a call by its definition, a bracket by kind and body as written)?
++extension MessageParser {
++    func symbolKey(_ node: GrammarNode) -> String {
++        switch node.kind {
++        case .T, .TI, .C: return "t\(node.nameID)"
++        case .N: return "n\(ObjectIdentifier(node.alt!).hashValue)"
++        case .DO, .OPT, .KLN, .POS: return "b\(node.kind)\(node.ebnfDot())"
++        default: return "\(node.kind)\(node.name)"
++        }
++    }
++
++    func sharedPrefix(_ alternatives: [GrammarNode]) -> Int {
++        // An alternate's symbols: from ALT.seq until END; a continuation node (a skip): from itself.
++        func symbols(_ a: GrammarNode) -> [String] {
++            var out: [String] = []
++            var s: GrammarNode? = a.kind == .ALT ? a.seq : a
++            while let n = s, n.kind != .END, out.count < 4 {
++                if n.kind != .EPS { out.append(symbolKey(n)) }
++                s = n.seq
++            }
++            return out
++        }
++        let seqs = alternatives.map(symbols)
++        var k = 0
++        while k < 3, seqs.allSatisfy({ $0.count > k && $0[k] == seqs[0][k] }) { k += 1 }
++        return k
++    }
++}
++
++extension MessageParser {
++    func recordSplitSite(_ owner: GrammarNode, _ alternatives: [GrammarNode]) {
++        guard parseReports else { return }
++        let firsts = alternatives.map { a -> String in
++            var s: GrammarNode? = a.kind == .ALT ? a.seq : a
++            while let n = s, n.kind == .EPS || n.kind == .B { s = n.seq }
++            guard let n = s else { return "?" }
++            switch n.kind {
++            case .N: return n.alt!.name
++            case .END: return "END"
++            default: return "\(n.kind):\(n.name)"
++            }
++        }
++        let site = (owner.kind == .N ? owner.name : "\(owner.kind)#\(owner.number)") + " -> " + firsts.joined(separator: " | ")
++        splitSites[site, default: 0] += 1
++    }
++}
++
++extension MessageParser {
++    /// A FORK (Factor.swift): where alternates that began alike part, in the current cluster. On in
++    /// place with the one viable branch; with several, the others go on by descriptor and the first
++    /// in place, if no descriptor has it already. True when the path goes on in place.
++    func fork() -> Bool {
++        let owner = cC.node
++        var first: GrammarNode?
++        var split = false
++        var branch = cL.alt
++        while let b = branch {
++            if viable(slot: b, bracket: owner, mayBeEmpty: true) {
++                if first == nil {
++                    first = b
++                } else {
++                    addDescriptor(L: b.seq!, cluster: cC, i: cI)     // registers the path if private
++                    split = true
++                }
++            }
++            branch = b.alt
++        }
++        guard let first else { return false }
++        if split {
++            // Claimed, so no descriptor runs this branch again.
++            guard unique.insert(Descriptor(L: first.seq!, cluster: cC, i: cI)).inserted else { return false }
++        }
++        cL = first.seq!
++        return true
++    }
++}
++
++/// TEMP: `APUS_SPLIT_DIAG=1` records split sites and shared prefixes (slow: builds strings).
++nonisolated(unsafe) let splitDiagnostics = ProcessInfo.processInfo.environment["APUS_SPLIT_DIAG"] == "1"
++
++extension MessageParser {
++    /// A DONE (factorForEngine): the end of an inlined occurrence. It writes what the call's return
++    /// would have written: the definition's completion, and, through the same gate as `resume`, the
++    /// occurrence; both from cU, where the inlined nonterminal started. True when the path goes on.
++    func done() -> Bool {
++        for occurrence in cL.yieldOrigins { addYield(L: occurrence.alt!, i: cU, k: cU, j: cI) }
++        guard continuationViable(continuation: cL.seq!, at: cI) else {
++            recordSuppressedContinuation(cL.seq!, at: cI)
++            suppressedDescriptorCount += 1
++            return false
++        }
++        for occurrence in cL.yieldOrigins { addYield(L: occurrence, i: cU, k: cU, j: cI) }
++        cL = cL.seq!
++        return true
+     }
+ }
+diff --git a/ApusApus/Descriptor.swift b/ApusApus/Descriptor.swift
+index 73601a26..567d047e 100644
+--- a/ApusApus/Descriptor.swift
++++ b/ApusApus/Descriptor.swift
+@@ -15,23 +15,36 @@ import BitCollections
+ // A descriptor's `k` therefore becomes a span's `i`, which is why the yields are
+ // added as addYield(L: cL, i: cU, k: cI, ...) — the swap is deliberate.
+ 
+-// Paper: descriptor = (L, k, i) — grammar slot, cluster index, input index
++// Paper: descriptor = (L, k, i) — grammar slot, cluster index, input index. The cluster itself is
++// carried instead of k (k is its start): it is the one cluster (owner of L, k), and the parser
++// takes it as `cC` (LazyCNP.md, section 12).
+ struct Descriptor: Hashable {
+     let L: GrammarNode          // grammar slot
+-    let k: CharPosition         // cluster index
++    let cluster: ParseCluster   // the cluster (X, k) L belongs to
+     let i: CharPosition         // input index
++
++    var k: CharPosition { cluster.start }
++
++    static func == (lhs: Descriptor, rhs: Descriptor) -> Bool {
++        lhs.L === rhs.L && lhs.cluster === rhs.cluster && lhs.i == rhs.i
++    }
++
++    func hash(into hasher: inout Hasher) {
++        hasher.combine(L)
++        hasher.combine(ObjectIdentifier(cluster))
++        hasher.combine(i)
++    }
+ }   // this is three 64-bit words (24 bytes)
+-// TODO: pack the descriptor and simplify the hash: L.id << 48 | k << 24 | i.
+-// (Tried 2026-11-18 with fixed 16/24/24 widths: no measurable gain. Descriptor bookkeeping was
+-// ≈ 4% of a parse, and `Set` hashes the one word with SipHash all the same.)
+ 
+ // MARK: - MessageParser Descriptor Operations
+ 
+ extension MessageParser {
+ 
+     // Paper: dscAdd(L, k, i)
+-    func addDescriptor(L: GrammarNode, k: CharPosition, i: CharPosition) {
+-        let d = Descriptor(L: L, k: k, i: i)
++    func addDescriptor(L: GrammarNode, cluster: ParseCluster, i: CharPosition) {
++        // Only registered clusters get descriptors: a split from a private one registers its path.
++        if cluster.privateEdge != nil { registerPath(from: cluster) }
++        let d = Descriptor(L: L, cluster: cluster, i: i)
+         if unique.insert(d).inserted {
+             remaining.append(d)
+             descriptorCount += 1
+@@ -47,8 +60,11 @@ extension MessageParser {
+         } else {
+             let d = remaining.removeLast()
+             cL = d.L
+-            cU = d.k
++            cC = d.cluster
++            cU = d.cluster.start
+             cI = d.i
++            priorFrontier = frontier     // a new path goes fast only beyond earlier paths
++            pathID += 1
+             return true
+         }
+     }
+@@ -252,28 +268,12 @@ extension MessageParser {
+     func deadCallStatistics() -> DeadCallReport {
+         var report = DeadCallReport()
+         let tokenEnds = Array(Set(commits.map(\.triviaEnd))).sorted()
+-        // The innermost definition (LHS nonterminal or bracket) that owns each body symbol.
+-        var owner = [Int: GrammarNode]()
+-        var seen = Set<Int>()
+-        func walk(_ node: GrammarNode?) {
+-            guard let node, seen.insert(node.number).inserted else { return }
+-            if node.isLHS || node.kind.isBracket {
+-                var alt = node.alt
+-                while let a = alt { for b in a.bodySymbols { owner[b.number] = node }; alt = a.alt }
+-            }
+-            if node.kind != .END { walk(node.seq) }
+-            if !node.isRHS { walk(node.alt) }
+-        }
+-        for nt in grammar.allProductions { walk(nt) }
+         for (key, cluster) in crf {
+             report.clusters += 1
+             guard cluster.pops.isEmpty else { continue }
+             report.dead += 1
+-            // A live caller: the cluster of the definition owning the calling slot, at the edge's index.
+-            let liveEdge = cluster.returns.first { e in
+-                guard let o = owner[e.slot.number], let c = crf[ParsePosition(slot: o, index: e.index)] else { return false }
+-                return !c.pops.isEmpty
+-            }
++            // A live caller: a caller cluster that returned.
++            let liveEdge = cluster.returns.first { !$0.caller.pops.isEmpty }
+             guard let edge = liveEdge else { continue }
+             report.rootDead += 1
+             if emptyCalls.contains(key) { report.rootEmpty += 1; continue }
+diff --git a/ApusApus/GenerateParser.swift b/ApusApus/GenerateParser.swift
+index 5b21df87..a443cfca 100644
+--- a/ApusApus/GenerateParser.swift
++++ b/ApusApus/GenerateParser.swift
+@@ -248,6 +248,8 @@ class ParserGenerator {
+                return
+             case .ALT:
+                 fatalError("ALT node encountered in \(#function)")
++            case .FORK, .DONE:
++                fatalError("FORK and DONE are engine-only (factorForEngine), never in the written grammar")
+             case .EOS:
+                 return
+             }
+diff --git a/ApusApus/Grammar.swift b/ApusApus/Grammar.swift
+index cb63e8e5..3fee6e61 100644
+--- a/ApusApus/Grammar.swift
++++ b/ApusApus/Grammar.swift
+@@ -336,6 +336,41 @@ class Grammar {
+         for node in allProductions {
+             try populateBitSetsRecursive(node)
+         }
++        populatePredictionWords()
++        factorForEngine()
++    }
++
++    /// FIRST and FOLLOW as words for `MessageParser.anyLexes`: prediction becomes a word-wise AND
++    /// with the terminals known to lex at a position, instead of one lex-cache question per
++    /// terminal of FIRST. Needs every node's `firstBS` (suppression looks at the symbols' FIRST).
++    func populatePredictionWords() {
++        var seen = Set<ObjectIdentifier>()
++        func visit(_ node: GrammarNode) {
++            guard seen.insert(ObjectIdentifier(node)).inserted else { return }
++            setPredictionWords(node)
++            walkChildren(node, visit)
++        }
++        for node in allProductions { visit(node) }
++    }
++
++    /// One node's prediction words (`populatePredictionWords`).
++    func setPredictionWords(_ node: GrammarNode) {
++        let width = (symbolToID.count + 63) / 64
++        func words(_ bs: BitSet, minus slow: BitSet) -> [UInt64] {
++            var w = [UInt64](repeating: 0, count: width)
++            for id in bs where id != epsilonID && !slow.contains(id) {
++                w[id >> 6] |= 1 << UInt64(id & 63)
++            }
++            return w
++        }
++        var slow = BitSet()
++        for id in node.firstBS where id != epsilonID {
++            if node.suppressesLeadingTriviaForPrediction(terminalID: id) { slow.insert(id) }
++        }
++        node.firstSlowBS = slow
++        node.firstWords = words(node.firstBS, minus: slow)
++        node.followWords = words(node.followBS, minus: BitSet())
++        node.excludeWords = words(node.excludeBS, minus: BitSet())
+     }
+     
+     private func populateBitSetsRecursive(_ node: GrammarNode) throws {
+@@ -424,6 +459,8 @@ extension Grammar {
+             if node.seq!.kind == .KLN || node.seq!.kind == .POS {
+                 node.follow.formUnion(node.seq!.first.subtracting([""]))
+             }
++        case .FORK, .DONE:
++            break                           // engine only (factorForEngine), built after FIRST/FOLLOW
+         }
+         GrammarNode.sizeofSets += node.first.count + node.follow.count
+     }
+@@ -581,3 +618,475 @@ extension Grammar {
+         }
+     }
+ }
++
++// MARK: - Left factoring as a cover, for the engine (LazyCNP.md, sections 9 and 12; tinyGLL/Factor.swift)
++
++// The engine does not run every definition as written: as tinyGLL's factored copy, it runs a
++// definition with the two primitives of a cover (Bend/COVER.bend):
++//
++//   inline     a nonterminal at the start of an alternate is replaced by its alternates, followed by
++//              a DONE where it ends:   T = L | X,  L = i k X,  X = i Y s
++//                                  ⇒   T = i k X DONE(L) | i Y s DONE(X)
++//   abstract   alternates that begin alike share their beginning, up to a FORK where they part
++//              (the FORK starts the alternates of the abstracted rest, in the caller's cluster):
++//                                  ⇒   T = i FORK( k X DONE(L) | Y s DONE(X) )
++//
++// Every node of a factored definition is an engine copy: it stands for the nodes as written in
++// `yieldOrigins` (one, or several where alternates share it) and writes its yield on each of them,
++// with the extents the grammar as written gives them; a DONE writes what the inlined call's return
++// would have written. So the yields, and everything built from them (Oracle, DerivationBuilder, the
++// AST), are those of the grammar as written. Only a leading nonterminal is inlined, so it starts
++// where its alternate starts, at cU. A copied bracket calls the bracket as written (its cluster and
++// body are the written ones). Gates, brackets and EOS are copied but never shared. Annotations only
++// the Oracle or the generator read stay on the written nodes; a copy runs the probes of all the
++// nodes it stands for. The written graph is left alone; the engine's alternates are `engineAlt`.
++//
++// Left recursion runs as a loop in the cluster where its definition starts (LazyCNP.md, section 10):
++// X = β | X α runs as X = β LOOP, LOOP = FORK( on | DONE(X·) α LOOP ), the classic removal of left
++// recursion kept as a cover. Only when X has a base and no α is nullable (tinyGLL asks for a
++// terminal after X; reading something is what a round needs); X is inlined elsewhere in this form
++// too. Indirect left recursion is made direct first:
++// leading nonterminals that lead back to X are substituted, each with its DONE (Nijholt 1980,
++// section 5.1). Hidden calls are tinyGLL's next step (LazyCNP.md, section 12).
++
++/// `APUS_NOFACTOR=1`: run the grammar as written (A/B measurements).
++nonisolated(unsafe) let factoringDisabled = ProcessInfo.processInfo.environment["APUS_NOFACTOR"] == "1"
++
++extension Grammar {
++
++    /// The most alternates inlining may give one definition (tinyGLL's `inlineLimit`).
++    private var inlineLimit: Int { 32 }
++
++    /// One item of an alternate being factored: a symbol as written, or the end of an inlined
++    /// occurrence.
++    private enum Item {
++        case symbol(GrammarNode)
++        case done(GrammarNode)
++        case goOn(GrammarNode)          // the list goes on at a node made already: a loop
++        case leftLoop(GrammarNode)      // the rounds of a left-recursive definition, here
++        case probes([GrammarNode])      // reads nothing, writes nothing: probes these here
++    }
++
++    /// Builds the engine's factored alternates (`engineAlt`). Call after `populateBitSets`.
++    func factorForEngine() {
++        guard !factoringDisabled else { return }
++        var nextNumber = nodeCount
++        var made: [GrammarNode] = []
++        func newNode(_ kind: GrammarNodeKind, _ name: String) -> GrammarNode {
++            let node = GrammarNode(kind: kind, name: name)
++            node.number = nextNumber
++            nextNumber += 1
++            made.append(node)
++            return node
++        }
++
++        // The alternates of a definition as written, as lists of items, with their ALTs.
++        func alternates(of definition: GrammarNode) -> [(alt: GrammarNode, items: [Item])] {
++            var result: [(GrammarNode, [Item])] = []
++            var alt = definition.alt
++            while let a = alt {
++                var items: [Item] = []
++                var node = a.seq
++                while let n = node, n.kind != .END {
++                    items.append(.symbol(n))
++                    node = n.seq
++                }
++                result.append((a, items))
++                alt = a.alt
++            }
++            return result
++        }
++
++        // Items with the same key share a node: a terminal by name (and what the engine reads of it),
++        // a call by its definition. DONEs all share: each origin of a DONE writes the yields of its
++        // own occurrence and definition. Gates, brackets and EOS are never shared (nil).
++        func key(_ item: Item) -> String? {
++            switch item {
++            case .symbol(let node):
++                switch node.kind {
++                case .T, .TI, .C:
++                    return "\(node.kind) \(node.nameID ?? -1) \(node.suppressesLeadingTrivia) \(Array(node.excludeBS))"
++                case .N where node.isRHS:
++                    return node.alt.map { "N \($0.number)" }
++                default:
++                    return nil
++                }
++            case .done:
++                return "D"
++            case .goOn(let node):
++                return "G \(node.number)"
++            case .leftLoop(let definition):
++                return "L \(definition.number)"
++            case .probes(let targets):
++                return "P " + targets.map { "\($0.number)" }.joined(separator: " ")
++            }
++        }
++
++        // FIRST of a symbol alone (the written `first` is positional: it looks through to the rest
++        // of the alternate as written, which after inlining is not what follows).
++        func symbolFirst(_ node: GrammarNode) -> Set<String> {
++            switch node.kind {
++            case .T, .TI, .C, .EOS:
++                return [node.name]
++            case .N:
++                return node.alt?.first ?? [""]
++            case .DO, .POS, .OPT, .KLN:
++                var first: Set<String> = []
++                var alt = node.alt
++                while let a = alt { first.formUnion(a.first); alt = a.alt }
++                if node.kind == .OPT || node.kind == .KLN { first.insert("") }
++                return first
++            default:
++                return [""]
++            }
++        }
++
++        // FIRST of a left-recursion loop made already (`path`): its rounds' and what goes on after it.
++        var loopFirst: [ObjectIdentifier: Set<String>] = [:]
++
++        // FIRST of the rest of a list from item p on: ε when it can read nothing.
++        func listFirst(_ items: [Item], from p: Int) -> Set<String> {
++            var first: Set<String> = []
++            for item in items[p...] {
++                let f: Set<String>
++                switch item {
++                case .symbol(let node):
++                    f = symbolFirst(node)
++                case .done, .probes:
++                    continue                                            // reads nothing
++                case .goOn(let loop):
++                    return first.union(loopFirst[ObjectIdentifier(loop)] ?? [""])
++                case .leftLoop(let definition):
++                    // Any number of rounds, each beginning with a terminal (`leftRecursion`).
++                    f = (leftRecursion(of: definition)?.tails ?? []).reduce(into: [""]) { result, tail in
++                        if case .symbol(let t) = tail.items[0] { result.formUnion(symbolFirst(t)) }
++                    }
++                }
++                first.formUnion(f.subtracting([""]))
++                if !f.contains("") { return first }
++            }
++            first.insert("")
++            return first
++        }
++
++        func bits(_ names: Set<String>) -> BitSet {
++            var bs = BitSet()
++            for name in names {
++                if name.isEmpty { bs.insert(epsilonID) } else if let id = symbolToID[name] { bs.insert(id) }
++            }
++            return bs
++        }
++
++        // An alternate with an exclusion of its own must start as written: never shared, never
++        // inlined into a caller (the exclusion would have to move to the caller's alternate).
++        func pinned(_ alt: GrammarNode) -> Bool { !alt.excludeBS.isEmpty }
++
++        // May `definition` be inlined? Not a lexical or trivia nonterminal, and no pinned alternate.
++        var inlinable: [ObjectIdentifier: Bool] = [:]
++        func mayInline(_ definition: GrammarNode) -> Bool {
++            if let known = inlinable[ObjectIdentifier(definition)] { return known }
++            let ok = !definition.isTrivia && !definition.isLexicalToken
++                && !alternates(of: definition).contains { pinned($0.alt) }
++            inlinable[ObjectIdentifier(definition)] = ok
++            return ok
++        }
++
++        // One list to factor: its items, and the ALT as written it began as (its prediction data,
++        // such as an exclusion, belongs to the alternate's start).
++        struct List { let items: [Item]; let source: GrammarNode; let shareable: Bool }
++
++        func written(_ definition: GrammarNode) -> [List] {
++            alternates(of: definition).map { List(items: $0.items, source: $0.alt, shareable: !pinned($0.alt)) }
++        }
++
++        // Direct left recursion, run as a loop in the cluster where the definition starts:
++        //     X = β | X α      runs as      X = β LOOP,   LOOP = FORK( on | DONE(X·) α LOOP )
++        // where `on` is the END of X, or, where X is inlined, what follows the inlined X. Every node
++        // of a left-recursive chain starts where X starts, at cU, so a round's yields get the extents
++        // the grammar as written gives them; the DONE writes what the inner X's return would have
++        // written: X's completion and the occurrence of the leading X. Only when X has a base β and
++        // no α is nullable, so that every round reads something, and no recursive alternative has an
++        // exclusion of its own; otherwise nil, and X is used as written (tinyGLL's `leftRecursion`).
++        // A probe on a leading X (a parse predicate, `@right(…)`) asks about where X starts: the
++        // bases begin with it.
++        struct LeftRecursion { let bases: [List]; let tails: [List]; let leading: [GrammarNode] }
++        var leftRecursions: [ObjectIdentifier: LeftRecursion?] = [:]
++        func leftRecursion(of definition: GrammarNode) -> LeftRecursion? {
++            if let known = leftRecursions[ObjectIdentifier(definition)] { return known }
++            leftRecursions[ObjectIdentifier(definition)] = .some(nil)     // while it is worked out
++            var bases: [List] = [], tails: [List] = [], leading: [GrammarNode] = [], probes: [GrammarNode] = []
++            var eligible = !definition.isTrivia && !definition.isLexicalToken
++            // Indirect left recursion first becomes direct: leading nonterminals that lead back to
++            // the definition are substituted by their alternates, with a DONE where each ends.
++            var substituted: [List]? = []
++            for list in written(definition) {
++                guard let more = substituteLeft(list.items, toward: definition, inlining: []) else { substituted = nil; break }
++                substituted! += more.map { List(items: $0, source: list.source, shareable: list.shareable) }
++            }
++            for list in substituted ?? written(definition) where eligible {
++                guard case .symbol(let first)? = list.items.first, first.kind == .N, first.isRHS,
++                      first.alt === definition else {
++                    bases.append(list)
++                    continue
++                }
++                let tail = Array(list.items.dropFirst())
++                guard list.shareable, !tail.isEmpty, !listFirst(tail, from: 0).contains("") else {
++                    eligible = false
++                    break
++                }
++                if !leading.contains(where: { $0 === first }) { leading.append(first) }
++                for target in first.slotProbes where !probes.contains(where: { $0 === target }) { probes.append(target) }
++                tails.append(List(items: tail, source: list.source, shareable: true))
++            }
++            if !probes.isEmpty {
++                bases = bases.map { List(items: [.probes(probes)] + $0.items, source: $0.source, shareable: $0.shareable) }
++            }
++            let found = eligible && !bases.isEmpty && !tails.isEmpty
++                ? LeftRecursion(bases: bases, tails: tails, leading: leading) : nil
++            leftRecursions[ObjectIdentifier(definition)] = .some(found)
++            return found
++        }
++
++        // Does a leading call of `y`, through the leading calls of its alternates, come back to `x`?
++        func leadsBack(_ y: GrammarNode, to x: GrammarNode) -> Bool {
++            var seen: Set<ObjectIdentifier> = []
++            var open = [y]
++            while let d = open.popLast() {
++                guard seen.insert(ObjectIdentifier(d)).inserted else { continue }
++                for alternate in alternates(of: d) {
++                    guard case .symbol(let first)? = alternate.items.first, first.kind == .N, first.isRHS,
++                          let next = first.alt else { continue }
++                    if next === x { return true }
++                    open.append(next)
++                }
++            }
++            return false
++        }
++
++        // An alternate of `x` with its leading nonterminal substituted, again and again, as long as
++        // that nonterminal leads back to `x`; nil when that would give more than inlineLimit.
++        func substituteLeft(_ items: [Item], toward x: GrammarNode, inlining: Set<ObjectIdentifier>) -> [[Item]]? {
++            guard case .symbol(let first)? = items.first, first.kind == .N, first.isRHS,
++                  first.slotProbes.isEmpty, let y = first.alt, y !== x,
++                  !inlining.contains(ObjectIdentifier(y)), mayInline(y), leadsBack(y, to: x) else {
++                return [items]
++            }
++            var result: [[Item]] = []
++            for alternate in alternates(of: y) {
++                guard let more = substituteLeft(alternate.items + [.done(first)] + items.dropFirst(), toward: x,
++                                                inlining: inlining.union([ObjectIdentifier(y)])) else { return nil }
++                result += more
++                if result.count > inlineLimit { return nil }
++            }
++            return result
++        }
++
++        // The alternates of a definition as the engine runs them: as written, or with left recursion
++        // as a loop after the bases.
++        func runnable(_ definition: GrammarNode) -> [List] {
++            guard let loop = leftRecursion(of: definition) else { return written(definition) }
++            return loop.bases.map { List(items: $0.items + [.leftLoop(definition)], source: $0.source, shareable: $0.shareable) }
++        }
++
++        // An alternate with its leading nonterminal inlined, again and again; nil when that would
++        // give more than inlineLimit alternates (tinyGLL's `inline`).
++        func inline(_ items: [Item], inlining: Set<ObjectIdentifier>) -> [[Item]]? {
++            if case .probes? = items.first {
++                return inline(Array(items.dropFirst()), inlining: inlining)?.map { [items[0]] + $0 }
++            }
++            // An occurrence that probes where it starts (a parse predicate or `@left`/`@right`,
++            // `prepareParsePredicates`) stays a call: inlined, it would be a DONE and probe nothing.
++            guard case .symbol(let first)? = items.first, first.kind == .N, first.isRHS,
++                  first.slotProbes.isEmpty, let definition = first.alt, !inlining.contains(ObjectIdentifier(definition)),
++                  mayInline(definition) else {
++                return [items]
++            }
++            var result: [[Item]] = []
++            for alternate in runnable(definition) {
++                guard let more = inline(alternate.items + [.done(first)] + items.dropFirst(),
++                                        inlining: inlining.union([ObjectIdentifier(definition)])) else { return nil }
++                result += more
++                if result.count > inlineLimit { return nil }
++            }
++            return result
++        }
++
++        // The lists to build a definition's trie from: inlined only where that lets more alternates
++        // share their beginning (tinyGLL's `choose`). A pinned alternate stays as written and alone.
++        func choose(_ definition: GrammarNode) -> [List] {
++            let written = runnable(definition)
++            guard written.count > 1 else { return written }
++            var inlined: [List] = []
++            for list in written {
++                guard list.shareable, let more = inline(list.items, inlining: [ObjectIdentifier(definition)]) else {
++                    inlined.append(list)
++                    continue
++                }
++                inlined += more.map { List(items: $0, source: list.source, shareable: true) }
++            }
++            func sharing(_ lists: [List]) -> Int {
++                let keys = lists.filter(\.shareable).compactMap { $0.items.first.flatMap(key) }
++                return keys.count - Set(keys).count
++            }
++            return inlined.count <= inlineLimit && sharing(inlined) > sharing(written) ? inlined : written
++        }
++
++        func groupKey(_ list: List, _ p: Int) -> String {
++            guard p < list.items.count else { return "END" }
++            guard list.shareable, let k = key(list.items[p]) else { return "#\(ObjectIdentifier(list.source).hashValue) \(p) \(list.items.count)" }
++            return k
++        }
++
++        // The lists, all at item p, as an ALT chain: groups of lists with the same item there. `top`:
++        // these are the definition's own alternates, so a lone one keeps its ALT's prediction data.
++        func trie(_ lists: [List], at p: Int, of definition: GrammarNode, top: Bool = false) -> GrammarNode {
++            var order: [String] = []
++            var groups: [String: [List]] = [:]
++            for (n, list) in lists.enumerated() {
++                var k = groupKey(list, p)
++                if k.hasPrefix("#") { k += " \(n)" }        // never shared: a group of its own
++                if groups[k] == nil { order.append(k) }
++                groups[k, default: []].append(list)
++            }
++            var head: GrammarNode?
++            var last: GrammarNode?
++            for k in order {
++                let group = groups[k]!
++                let alt = newNode(.ALT, "[")
++                alt.seq = path(group, at: p, of: definition)
++                for list in group { alt.first.formUnion(listFirst(list.items, from: p)) }
++                alt.firstBS = bits(alt.first)
++                if top, group.count == 1 {
++                    // The alternate's own prediction data, as written.
++                    let source = group[0].source
++                    alt.excludeBS = source.excludeBS
++                    alt.forwardPredicates = source.forwardPredicates
++                    alt.slotProbes = source.slotProbes
++                }
++                if let last { last.alt = alt } else { head = alt }
++                last = alt
++            }
++            return head!
++        }
++
++        // The lists from item p on: one path where they all have one item there, else a FORK.
++        func from(_ group: [List], at p: Int, of definition: GrammarNode) -> GrammarNode {
++            let keys = Set(group.map { groupKey($0, p) })
++            return keys.count == 1 && !keys.first!.hasPrefix("#") || group.count == 1
++                ? path(group, at: p, of: definition) : fork(group, at: p, of: definition)
++        }
++
++        // Lists that begin alike: one node for their item at p, then what follows, a FORK where they
++        // part. A list that has ended ends at an END of the definition.
++        func path(_ group: [List], at p: Int, of definition: GrammarNode) -> GrammarNode {
++            guard p < group[0].items.count else {
++                let end = newNode(.END, "]")
++                end.seq = definition
++                end.first = [""]
++                end.firstBS = [epsilonID]
++                return end
++            }
++            if case .goOn(let node) = group[0].items[p] {
++                return node
++            }
++            if case .leftLoop(let x) = group[0].items[p], let recursion = leftRecursion(of: x) {
++                // LOOP = FORK( round | on ),  round = DONE(X·) α LOOP,  on = what follows the loop.
++                let loop = newNode(.FORK, "|")
++                let round = newNode(.ALT, "[")
++                let on = newNode(.ALT, "[")
++                loop.alt = round
++                round.alt = on
++                on.seq = from(group, at: p + 1, of: definition)
++                for list in group { on.first.formUnion(listFirst(list.items, from: p + 1)) }
++                on.firstBS = bits(on.first)
++                loopFirst[ObjectIdentifier(loop)] = listFirst([.leftLoop(x)], from: 0).subtracting([""]).union(on.first)
++                let done = newNode(.DONE, "]")
++                done.yieldOrigins = recursion.leading
++                let rounds = recursion.tails.map { List(items: $0.items + [.goOn(loop)], source: $0.source, shareable: true) }
++                done.seq = from(rounds, at: 0, of: definition)
++                for list in rounds { done.first.formUnion(listFirst(list.items, from: 0)) }
++                done.firstBS = bits(done.first)
++                round.seq = done
++                round.first = done.first
++                round.firstBS = done.firstBS
++                loop.first = loopFirst[ObjectIdentifier(loop)]!
++                loop.firstBS = bits(loop.first)
++                return loop
++            }
++            let next = from(group, at: p + 1, of: definition)
++            let node = entry(group, at: p)
++            node.seq = next
++            for list in group { node.first.formUnion(listFirst(list.items, from: p)) }
++            node.firstBS = bits(node.first)
++            return node
++        }
++
++        // Where lists part: a FORK in the definition's cluster, its branches the lists' rests.
++        func fork(_ lists: [List], at p: Int, of definition: GrammarNode) -> GrammarNode {
++            let fork = newNode(.FORK, "|")
++            fork.alt = trie(lists, at: p, of: definition)
++            var branch = fork.alt
++            while let b = branch { fork.first.formUnion(b.first); branch = b.alt }
++            fork.firstBS = bits(fork.first)
++            return fork
++        }
++
++        // The engine node for the items at p of `group` (all with one key, or one list).
++        func entry(_ group: [List], at p: Int) -> GrammarNode {
++            var origins: [GrammarNode] = []
++            for list in group {
++                switch list.items[p] {
++                case .symbol(let n), .done(let n):
++                    if !origins.contains(where: { $0 === n }) { origins.append(n) }
++                case .goOn, .leftLoop:
++                    fatalError("path() makes the loops itself")
++                case .probes:
++                    break
++                }
++            }
++            if case .probes(let targets) = group[0].items[p] {
++                // A DONE that stands for nothing: it only probes, where the loop's definition starts.
++                let probe = newNode(.DONE, "]")
++                probe.slotProbes = targets
++                return probe
++            }
++            if case .done = group[0].items[p] {
++                let done = newNode(.DONE, "]")
++                done.yieldOrigins = origins
++                return done
++            }
++            let model = origins[0]
++            let copy = newNode(model.kind, model.name)
++            copy.yieldOrigins = origins
++            copy.nameID = model.nameID
++            copy.alt = model.alt                         // a call: its definition; a bracket: its body
++            copy.suppressesLeadingTrivia = model.suppressesLeadingTrivia
++            copy.excludeBS = model.excludeBS
++            copy.isLexicalToken = model.isLexicalToken
++            copy.boundaryPredicate = model.boundaryPredicate
++            copy.boundaryPredicateBS = model.boundaryPredicateBS
++            for o in origins {
++                for target in o.slotProbes where !copy.slotProbes.contains(where: { $0 === target }) {
++                    copy.slotProbes.append(target)
++                }
++            }
++            return copy
++        }
++
++        for definition in allProductions where definition.kind == .N && !definition.isTrivia && !definition.isLexicalToken {
++            let lists = choose(definition)
++            // Only where some alternates begin alike, or left recursion runs as a loop; and never
++            // with an EOS (the root placeholder).
++            let keys = lists.filter(\.shareable).compactMap { $0.items.first.flatMap(key) }
++            guard Set(keys).count < keys.count || leftRecursion(of: definition) != nil else { continue }
++            let hasEOS = lists.contains { $0.items.contains { if case .symbol(let n) = $0 { n.kind == .EOS } else { false } } }
++            guard !hasEOS else { continue }
++            definition.engineAlt = trie(lists, at: 0, of: definition, top: true)
++            if splitDiagnostics, leftRecursion(of: definition) != nil { print("TEMP LOOP", definition.name) }   // TEMP
++        }
++
++        nodeCount = nextNumber
++        // Prediction words for the new nodes (`populatePredictionWords` for the written ones).
++        for node in made { setPredictionWords(node) }
++    }
++}
+diff --git a/ApusApus/GrammarDiagnostics.swift b/ApusApus/GrammarDiagnostics.swift
+index b0c4dbc5..23a7d6bd 100644
+--- a/ApusApus/GrammarDiagnostics.swift
++++ b/ApusApus/GrammarDiagnostics.swift
+@@ -48,7 +48,7 @@ extension GrammarNode {
+         case .DO, .POS, .OPT, .KLN:
+             if seq?.verifyLL1() == false { subtreeIsLL1 = false }
+             if !handleAlternatesAmbiguity() { subtreeIsLL1 = false }
+-        case .END:
++        case .END, .FORK, .DONE:
+             break
+         }
+         if !ambiguous.isEmpty {
+@@ -107,7 +107,7 @@ extension GrammarNode {
+         case .DO, .POS, .OPT, .KLN:
+             seq?.detectSchrödingerConflict()
+             handleAlternatesSchrödingerConflict()
+-        case .END:
++        case .END, .FORK, .DONE:
+             break
+         }
+         identifierKeywordConflict()
+diff --git a/ApusApus/GrammarNode.swift b/ApusApus/GrammarNode.swift
+index d3ccb07d..f0830dd5 100644
+--- a/ApusApus/GrammarNode.swift
++++ b/ApusApus/GrammarNode.swift
+@@ -32,7 +32,10 @@ enum GrammarNodeError: Error {
+     case undefinedNonTerminal(name: String, definedAsTerminal: Bool)
+ }
+ 
+-enum GrammarNodeKind { case EOS, T, TI, C, B, EPS, N, ALT, END, DO, OPT, POS, KLN }
++enum GrammarNodeKind { case EOS, T, TI, C, B, EPS, N, ALT, END, DO, OPT, POS, KLN,
++    /// Engine only (Grammar.factorForEngine): where alternates that began alike part, in the
++    /// caller's cluster; and the end of an inlined occurrence, which writes its return's yields.
++    FORK, DONE }
+ 
+ enum Disambiguation: String { case shortest, longest, left, right }
+ 
+@@ -158,6 +161,23 @@ final class GrammarNode {
+     /// Used by `viable()` and the follow check on the hot path for O(1) membership tests.
+     var firstBS:                BitSet = []
+     var followBS:               BitSet = []
++    /// Prediction as machine words (`Grammar.populatePredictionWords`, read by
++    /// `MessageParser.anyLexes`): FIRST without ε and without `firstSlowBS`, and FOLLOW, one bit
++    /// per symbol ID. Empty until populated; prediction then takes the per-terminal path.
++    var firstWords:             [UInt64] = []
++    var followWords:            [UInt64] = []
++    /// The terminals of FIRST whose leading trivia this slot suppresses when predicting (rare):
++    /// they are lexed per terminal, with suppression.
++    var firstSlowBS:            BitSet = []
++    /// Engine only (Factor.swift): the written nodes a shared node stands for; its yields go to
++    /// each of them. Empty for a written node, whose yields are its own.
++    var yieldOrigins:           [GrammarNode] = []
++    /// Engine only (Factor.swift): a definition's alternates as the engine runs them, factored;
++    /// nil when they run as written.
++    var engineAlt:              GrammarNode?
++    /// `excludeBS` without ε, as words: when none of them lexes at a position, the exclusion cannot
++    /// remove anything there and prediction takes the word path.
++    var excludeWords:           [UInt64] = []
+     /// A parse predicate's target, or something that can end one: a probe of it may be followed by
+     /// any token, so `viable` lets a nullable alternate through whatever comes next
+     /// (`Grammar.prepareParsePredicates`). FOLLOW itself is left alone; LL(1) diagnostics read it.
+@@ -395,6 +415,8 @@ extension GrammarNode {
+         case .END:
+             seq = parent
+             alt = alternate
++        case .FORK, .DONE:
++            break                           // engine only (factorForEngine), never in the written graph
+         }
+     }
+ }
+@@ -456,6 +478,11 @@ extension GrammarNode {
+         case .KLN:
+             if let alt { s += "{ " + alt.ebnf() + "} " }
+             if let seq { s += seq.ebnf() }
++        case .FORK:
++            if let alt { s += "⟨ " + alt.ebnf() + "⟩ " }   // engine only
++        case .DONE:
++            s += "⟨done⟩ "
++            if let seq { s += seq.ebnf() }
+         }
+         return s
+     }
+@@ -529,6 +556,10 @@ extension GrammarNode {
+             }
+             if self == dottedSlot { ebnf += middleDot }
+             if let seq { try seq.emit(into: &ebnf, dottedSlot: dottedSlot) }
++        case .FORK, .DONE:
++            // Engine only (factorForEngine).
++            if self == dottedSlot { ebnf += middleDot }
++            ebnf += kind == .FORK ? "⟨fork⟩" : "⟨done⟩"
+         }
+     }
+ 
+@@ -569,3 +600,42 @@ extension GrammarNode {
+         }
+     }
+ }
++
++extension GrammarNode {
++    /// Does predicting this slot with `terminalID` lex it without its leading trivia? True when the
++    /// first symbol that can start with the terminal suppresses leading trivia. Grammar data only, so
++    /// it is precomputed per node (`firstSlowBS`).
++    func suppressesLeadingTriviaForPrediction(terminalID: Int) -> Bool {
++        switch kind {
++        case .T, .TI, .C:
++            return nameID == terminalID && suppressesLeadingTrivia
++        case .ALT:
++            // Walk the alternative's `seq` chain in place (what `bodySymbols` collects into an
++            // array). This runs for every candidate terminal in `viable`, and the array was 5.6% of
++            // a parse (profile 2026-11-17).
++            var s = seq
++            while let symbol = s, symbol.kind != .END {
++                if symbol.firstBS.contains(terminalID) {
++                    return symbol.suppressesLeadingTriviaForPrediction(terminalID: terminalID)
++                }
++                if !symbol.isNullable { break }
++                s = symbol.seq
++            }
++            return false
++        case .DO, .OPT, .KLN, .POS:
++            // An alternative may start with a bracket, the implicit group of a loop round
++            // (`ApusParser.loopRound`) among them: ask the bracket's alternative that can start
++            // with this terminal.
++            var alternative = alt
++            while let a = alternative {
++                if a.firstBS.contains(terminalID) {
++                    return a.suppressesLeadingTriviaForPrediction(terminalID: terminalID)
++                }
++                alternative = a.alt
++            }
++            return false
++        default:
++            return false
++        }
++    }
++}
+diff --git a/ApusApus/MessageParser.swift b/ApusApus/MessageParser.swift
+index cca3110b..33a7b499 100644
+--- a/ApusApus/MessageParser.swift
++++ b/ApusApus/MessageParser.swift
+@@ -97,6 +97,23 @@ class MessageParser {
+     var cL: GrammarNode!                    // current grammar slot
+     var cI: CharPosition = 0                // current input position
+     var cU: CharPosition = 0                // current cluster index
++    var cC: ParseCluster!                   // current cluster (its start is cU)
++
++    // MARK: - Lazy CNP (LazyCNP.md, section 12)
++    // The highest start of a registered cluster: beyond it no lookup is needed.
++    var watermark: CharPosition = 0
++    // The highest position a call ran fast at, and its value when the current path started: a path
++    // goes fast only beyond it, so no call runs fast on two paths.
++    var frontier: CharPosition = -1
++    var priorFrontier: CharPosition = -1
++    // Per definition (node number): where a fast run of it last returned having read nothing.
++    var emptyAt: [CharPosition] = []
++    var emptyTouched: [Int] = []            // the stamped entries, reset at the next parse
++    // Which path ran a call fast: no call runs fast on two paths (checked only up to the frontier).
++    var fastOwner: [ParsePosition: Int] = [:]
++    var pathID = 0
++    var lazyStats = [Int](repeating: 0, count: 16)   // TEMP diagnostics
++    var splitSites: [String: Int] = [:]               // TEMP diagnostics
+ 
+     // MARK: - LCNP lex API
+     /// Per-terminal lex queries the parser issues at every `.T`/`.TI`/`.C` slot
+@@ -167,51 +184,95 @@ class MessageParser {
+             )
+         }
+         // A known non-match is one bit: no hashing, no allocation. Matches (≈ 2% of the answers)
+-        // live in `lexCache`.
+-        let bit = lexEntry(at: pos) * lexWidth + terminalID
+-        if lexNoMatch[bit] { return [] }
+-        let key = LexCacheKey(pos: pos, terminalID: terminalID)
+-        if let cached = lexCache[key] { return cached }
++        // live in `lexCache`, and have their bit in `lexYes`.
++        let word = lexEntry(at: pos) * lexWords + terminalID >> 6
++        let mask: UInt64 = 1 << UInt64(terminalID & 63)
++        if lexAsked[word] & mask != 0 {
++            if lexYes[word] & mask == 0 { return [] }
++            return lexCache[LexCacheKey(pos: pos, terminalID: terminalID)] ?? []
++        }
+         let result = lexer.lex(at: pos, terminalID: terminalID, contentStart: contentStart(at: pos))
+-        if result.isEmpty { lexNoMatch[bit] = true } else { lexCache[key] = result }
++        lexAsked[word] |= mask
++        if !result.isEmpty {
++            lexYes[word] |= mask
++            lexCache[LexCacheKey(pos: pos, terminalID: terminalID)] = result
++        }
+         return result
+     }
+ 
++    /// Does some terminal of `words` (a node's `firstWords` or `followWords`) lex at `pos`? First
++    /// the terminals already known to lex there (a word-wise AND), then only those never asked
++    /// there, lexed one by one. The same answer as asking `cachedLex` for each terminal.
++    final func anyLexes(_ words: [UInt64], at pos: CharPosition) -> Bool {
++        if usesRecognizerLexBoundaries {
++            // Recogniser sub-parsers bypass the per-position bits.
++            for (w, word) in words.enumerated() {
++                var bits = word
++                while bits != 0 {
++                    let terminalID = w << 6 | bits.trailingZeroBitCount
++                    bits &= bits - 1
++                    if !cachedLex(at: pos, terminalID: terminalID).isEmpty { return true }
++                }
++            }
++            return false
++        }
++        let base = lexEntry(at: pos) * lexWords
++        for w in words.indices where words[w] & lexYes[base + w] != 0 { return true }
++        for w in words.indices {
++            var unknown = words[w] & ~lexAsked[base + w]
++            while unknown != 0 {
++                let terminalID = w << 6 | unknown.trailingZeroBitCount
++                unknown &= unknown - 1
++                if !cachedLex(at: pos, terminalID: terminalID).isEmpty { return true }
++            }
++        }
++        return false
++    }
++
+     /// Every lex answer recorded on the cached path, matches and non-matches alike, for reports
+     /// (`DecisionStatisticsTests`).
+     func forEachLexAnswer(_ body: (LexCacheKey, [LexMatch]) -> Void) {
+         for (key, matches) in lexCache { body(key, matches) }
+         for (pos, entry) in lexEntryOf.enumerated() where entry >= 0 {
+-            for terminalID in 0..<lexWidth where lexNoMatch[Int(entry) * lexWidth + terminalID] {
+-                body(LexCacheKey(pos: pos, terminalID: terminalID), [])
++            for terminalID in 0..<lexWidth {
++                let word = Int(entry) * lexWords + terminalID >> 6
++                let mask: UInt64 = 1 << UInt64(terminalID & 63)
++                if lexAsked[word] & mask != 0, lexYes[word] & mask == 0 {
++                    body(LexCacheKey(pos: pos, terminalID: terminalID), [])
++                }
+             }
+         }
+     }
+ 
+     // MARK: - Lazy per-position "no match" bits
+-    /// The lazy cache in front of `lexCache`: per position, the terminals known NOT to match there.
+-    /// A position gets its entry the first time it is asked about, and a terminal its bit the first
+-    /// time it is lexed there, so nothing is lexed ahead of need. Entries are numbered in the order
+-    /// positions are first visited; the flat `BitArray` holds one entry of `lexWidth` bits (one per
+-    /// symbol ID) each: bit `entry * lexWidth + terminalID`. Flat rather than a `BitSet` per entry,
+-    /// which would allocate per position and retain on every access. `lexEntryOf` maps a position to
+-    /// its entry (−1: not visited). Exact by construction: the bits record `lex` answers, and `lex` is
+-    /// a pure function of (position, terminal) on this path, as `lexCache` already assumes.
++    /// The lazy cache in front of `lexCache`: per position, the terminals asked there (`lexAsked`)
++    /// and those that matched (`lexYes`). A position gets its entry the first time it is asked
++    /// about, and a terminal its bit the first time it is lexed there, so nothing is lexed ahead of
++    /// need. Entries are numbered in the order positions are first visited; each is `lexWords`
++    /// words, one bit per symbol ID, word-aligned so prediction can AND a node's FIRST words with it
++    /// (`anyLexes`). `lexEntryOf` maps a position to its entry (−1: not visited). Exact by
++    /// construction: the bits record `lex` answers, and `lex` is a pure function of (position,
++    /// terminal) on this path, as `lexCache` already assumes.
+     /// Not allocated for recogniser sub-parsers (`usesRecognizerLexBoundaries`), which bypass it.
+     private var lexEntryOf: [Int32] = []
+-    private var lexNoMatch = BitArray()
++    private var lexAsked: [UInt64] = []
++    private var lexYes: [UInt64] = []
++    private var contentStartOf: [Int32] = []   // per entry: where the token starts (−1: not yet)
++    /// `exclusion(of:)`, per terminal slot (node number).
++    var exclusions: [Int: Exclusion] = [:]
+     private var lexWidth = 0
+-    /// An all-false entry, appended word by word when a position gets its entry.
+-    private var lexEmptyEntry = BitArray()
++    private var lexWords = 0
+ 
+     /// The entry of `pos`, added on first use.
+     @inline(__always)
+     final func lexEntry(at pos: CharPosition) -> Int {
+         let entry = Int(lexEntryOf[pos])
+         if entry >= 0 { return entry }
+-        let new = lexNoMatch.count / lexWidth
++        let new = lexAsked.count / lexWords
+         lexEntryOf[pos] = Int32(new)
+-        lexNoMatch.append(contentsOf: lexEmptyEntry)
++        lexAsked.append(contentsOf: repeatElement(0, count: lexWords))
++        lexYes.append(contentsOf: repeatElement(0, count: lexWords))
++        contentStartOf.append(-1)
+         return new
+     }
+ 
+@@ -227,6 +288,19 @@ class MessageParser {
+     @inline(always)
+     final private func contentStart(at pos: CharPosition) -> CharPosition {
+         if let from = lastTriviaFrom, from == pos, let to = lastTriviaTo { return to }
++        // Positions with a lex entry remember theirs: prediction moves between a few positions
++        // (a call's and its returns'), so one remembered pair alone rescanned often.
++        if lexWords > 0 {
++            let entry = lexEntry(at: pos)
++            var to = Int(contentStartOf[entry])
++            if to < 0 {
++                to = lexer.skipTrivia(from: pos)
++                contentStartOf[entry] = Int32(to)
++            }
++            lastTriviaFrom = pos
++            lastTriviaTo = to
++            return to
++        }
+         let to = lexer.skipTrivia(from: pos)
+         lastTriviaFrom = pos
+         lastTriviaTo = to
+@@ -647,13 +721,18 @@ class MessageParser {
+             virtualTokensAt: virtualTokensAt
+         )
+         lexCache.removeAll(keepingCapacity: true)
+-        lexNoMatch.removeAll(keepingCapacity: true)
++        lexAsked.removeAll(keepingCapacity: true)
++        lexYes.removeAll(keepingCapacity: true)
++        contentStartOf.removeAll(keepingCapacity: true)
++        lastTriviaFrom = nil
++        lastTriviaTo = nil
+         if usesRecognizerLexBoundaries {
+             lexWidth = 0
++            lexWords = 0
+             lexEntryOf = []
+         } else {
+             lexWidth = grammar.symbolToID.count
+-            lexEmptyEntry = BitArray(repeating: false, count: lexWidth)
++            lexWords = (lexWidth + 63) / 64
+             lexEntryOf = [Int32](repeating: -1, count: input.utf8.count + 1)
+         }
+     }
+@@ -690,11 +769,26 @@ class MessageParser {
+         furthestMismatchExpected = []
+ 
+         // Set up root cluster (root may be a structured-token non-terminal for a sub-parse)
+-        let rootNode = currentParseRoot!
+-        crf[ParsePosition(slot: rootNode, index: origin)] = ParseCluster()
++        let rootCluster = ParseCluster(currentParseRoot, at: origin)
++        crf[rootCluster.key] = rootCluster
++        cC = rootCluster
++        watermark = origin
++        frontier = -1
++        priorFrontier = -1
++        // Sized once per grammar, reset where touched: sub-parses (trivia, structured tokens) run
++        // `runGLL` very often, so an array the size of the grammar per run is too dear.
++        if emptyAt.count < grammar.nodeCount {
++            emptyAt = Array(repeating: -1, count: grammar.nodeCount)
++        } else {
++            for n in emptyTouched { emptyAt[n] = -1 }
++        }
++        emptyTouched.removeAll(keepingCapacity: true)
++        fastOwner.removeAll(keepingCapacity: true)
++        pathID = 0
++        for n in lazyStats.indices { lazyStats[n] = 0 }
+ 
+         // Seed initial descriptors (Paper: ntAdd for start symbol)
+-        addDescriptorsForAlternates(X: rootNode, k: origin, i: origin)
++        addDescriptorsForAlternates(cluster: rootCluster, i: origin)
+ 
+         // Run GLL algorithm
+         nextDescriptor: while getDescriptor() {
+@@ -737,31 +831,26 @@ class MessageParser {
+                         for m in matches {
+                             addYield(L: cL, i: cU, k: cI, j: m.triviaEnd)
+                             recordCommit(terminalID: cL.nameID, triviaStart: cI, start: m.start, end: m.end, triviaEnd: m.triviaEnd)
+-                            addDescriptor(L: cL.seq!, k: cU, i: m.triviaEnd)
++                            addDescriptor(L: cL.seq!, cluster: cC, i: m.triviaEnd)
+                         }
+                         continue nextDescriptor
+                     }
+                 case .N:
+-                    enter()
+-                    continue nextDescriptor
++                    if !enter() { continue nextDescriptor }
++                case .FORK:
++                    if !fork() { continue nextDescriptor }
++                case .DONE:
++                    if !done() { continue nextDescriptor }
+                 case .ALT:
+                     // ALT nodes are always skipped by e.g. cL = cL.seq!
+                     fatalError(#function + ": ALT should not happen in \(String(describing: cL))")
+                 case .DO, .POS:
+-                    enterBracket(bracket: cL)
+-                    continue nextDescriptor
++                    if !enterBracket(bracket: cL) { continue nextDescriptor }
+                 case .OPT, .KLN:
+                     // OPT/KLN: also offer skip-past-bracket path (they're nullable).
+                     // Use the same viability predicate as return replay so an optional
+                     // at the end of a production can skip to END.
+-                    if continuationViable(continuation: cL.seq!, at: cI) {
+-                        addDescriptor(L: cL.seq!, k: cU, i: cI)
+-                        addYield(L: cL, i: cU, k: cI, j: cI)  // empty bracket BSR
+-                    } else {
+-                        recordSuppressedContinuation(cL.seq!, at: cI)
+-                    }
+-                    enterBracket(bracket: cL)
+-                    continue nextDescriptor
++                    if !enterOptional(bracket: cL) { continue nextDescriptor }
+                 case .END:
+                     // the seq link of an END node always points back to a starting bracket node (N, DO, OPT, POS, KLN)
+                     let bracket = cL.seq!
+@@ -796,11 +885,9 @@ class MessageParser {
+                         // per rejected edge, which is finer-grained than the old whole-completion
+                         // `recordMismatch`.
+                         addYield(L: bracket, i: cU, k: cU, j: cI)
+-                        leave(X: bracket)
+-                        continue nextDescriptor
++                        if !leave(X: bracket) { continue nextDescriptor }
+                     case .DO, .OPT, .KLN, .POS:
+-                        leaveBracket(bracket: bracket)
+-                        continue nextDescriptor
++                        if !leaveBracket(bracket: bracket) { continue nextDescriptor }
+                    default:
+                         fatalError("\(#function) unexpected bracket kind at END seq link \(bracket.kind)")
+                     }
+@@ -835,6 +922,18 @@ class MessageParser {
+             "  duplicateDescriptors:", duplicateDescriptorCount,
+             "  suppressedDescriptors:", suppressedDescriptorCount
+         )
++        for (site, n) in splitSites.sorted(by: { $0.value > $1.value }).prefix(25) { print("SPLIT", n, site) }
++        // TEMP memory diagnostics
++        var returnsCap = 0, popsCap = 0, returnsCount = 0, popsCount = 0
++        for c in crf.values { returnsCap += c.returns.capacity; popsCap += c.pops.capacity; returnsCount += c.returns.count; popsCount += c.pops.count }
++        var yieldsCap = 0, yieldsCount = 0
++        for y in yields { yieldsCap += y.capacity; yieldsCount += y.count }
++        print("MEM unique", unique.count, unique.capacity, "remaining.cap", remaining.capacity,
++              "crf", crf.count, crf.capacity, "returns", returnsCount, returnsCap, "pops", popsCount, popsCap,
++              "fastOwner", fastOwner.count, fastOwner.capacity, "yields", yieldsCount, yieldsCap,
++              "lexCache", lexCache.count, lexCache.capacity, "lexWordsTotal", lexAsked.count,
++              "commits", commits.count, "commitsByStart", commitsByStart.count, "commitsByEnd", commitsByEnd.count)
++        print("lazyStats frontier,cluster,open,multiCall,fastCall,fastOpt,multiOpt,splits,registered,loopInPlace,loopSplit,-,prefix0,prefix1,prefix2,prefix3+:", lazyStats)
+         if successfullParses == 0 {
+             let position = input.linePosition(of: furthestMismatchIndex)
+             let foundSnippet = sourceSnippet(at: furthestMismatchIndex)
+@@ -1154,6 +1253,10 @@ class MessageParser {
+     }
+ 
+     private func suppressesLeadingTriviaForPrediction(slot: GrammarNode, terminalID: Int) -> Bool {
++        slot.suppressesLeadingTriviaForPrediction(terminalID: terminalID)
++    }
++
++    private func suppressesLeadingTriviaForPredictionOld(slot: GrammarNode, terminalID: Int) -> Bool {
+         switch slot.kind {
+         case .T, .TI, .C:
+             return slot.nameID == terminalID && slot.suppressesLeadingTrivia
+@@ -1230,6 +1333,19 @@ class MessageParser {
+             return false
+         }
+ 
++        // Fast path: FIRST and FOLLOW as words (`anyLexes`). Exact when no excluded terminal lexes
++        // here (then the exclusion removes nothing); otherwise, and for the rare terminals predicted
++        // without their leading trivia, the per-terminal path.
++        if !slot.firstWords.isEmpty, !bracket.followWords.isEmpty,
++           slot.excludeBS.isEmpty || !anyLexes(slot.excludeWords, at: cI) {
++            if anyLexes(slot.firstWords, at: cI) { return true }
++            for kID in slot.firstSlowBS where !cachedLex(at: cI, terminalID: kID, suppressesLeadingTrivia: true).isEmpty {
++                return true
++            }
++            guard mayBeEmpty, slot.firstBS.contains(grammar.epsilonID) else { return false }
++            if bracket.followedByAnything { return true }
++            return slot.firstSlowBS.isEmpty ? anyLexes(bracket.followWords, at: cI) : anyTerminalMatches(in: bracket.followBS)
++        }
+         if anyTerminalMatches(in: slot.firstBS) { return true }
+         if mayBeEmpty, slot.firstBS.contains(grammar.epsilonID),
+            bracket.followedByAnything || anyTerminalMatches(in: bracket.followBS) { return true }
+@@ -1280,15 +1396,18 @@ class MessageParser {
+         // `@literalMunch` is not applied: a `@preempt` split piece (`=` from `=/0/`) is shorter
+         // than the operator's maximal match, which would otherwise hide the excluded literal.
+         if !cL.excludeBS.isEmpty {
++            let exclusion = exclusion(of: cL)
+             matches = matches.filter { m in
+-                for eID in cL.excludeBS where eID != cL.nameID && eID != grammar.epsilonID {
+-                    // An excluded LITERAL (the keyword case) lexes here with the same start and end
+-                    // exactly when the candidate's bytes are that literal, the comparison `lex`
+-                    // makes. Asking the text avoids a lex question per keyword.
+-                    if case .literal(let literal)? = lexer.terminals[eID] {
+-                        if m.end - m.start == literal.count, lexer.bytesMatch(literal, at: m.start) { return false }
+-                        continue
++                // An excluded LITERAL (the keyword case) lexes here with the same start and end
++                // exactly when the candidate's bytes are that literal, the comparison `lex` makes.
++                // Only the literals of the candidate's length can be it.
++                let length = m.end - m.start
++                if length < exclusion.literalsByLength.count {
++                    for literal in exclusion.literalsByLength[length] where lexer.bytesMatch(literal, at: m.start) {
++                        return false
+                     }
++                }
++                for eID in exclusion.others {
+                     let excluded = exclusionLex(at: cI, terminalID: eID,
+                                                 suppressesLeadingTrivia: cL.suppressesLeadingTrivia)
+                     for em in excluded where em.start == m.start && em.end == m.end {
+@@ -1313,6 +1432,29 @@ class MessageParser {
+         return result
+     }
+ 
++    /// A terminal slot's exclusion (`---( … )`), sorted for `tokenMatch`: its excluded literals by
++    /// byte length, and its other excluded terminals. Built per parser on first use (the literals'
++    /// bytes are the lexer's).
++    struct Exclusion {
++        var literalsByLength: [[[UInt8]]] = []
++        var others: [Int] = []
++    }
++
++    final func exclusion(of slot: GrammarNode) -> Exclusion {
++        if let known = exclusions[slot.number] { return known }
++        var exclusion = Exclusion()
++        for eID in slot.excludeBS where eID != slot.nameID && eID != grammar.epsilonID {
++            if case .literal(let literal)? = lexer.terminals[eID] {
++                while exclusion.literalsByLength.count <= literal.count { exclusion.literalsByLength.append([]) }
++                exclusion.literalsByLength[literal.count].append(literal)
++            } else {
++                exclusion.others.append(eID)
++            }
++        }
++        exclusions[slot.number] = exclusion
++        return exclusion
++    }
++
+     /// Test whether a continuation grammar slot can proceed with input at the
+     /// given position. Used to suppress descriptors in leave/leaveBracket/pop replay
+     /// when the continuation cannot match. Conservative: returns true for
+@@ -1328,6 +1470,14 @@ class MessageParser {
+         if continuation.kind == .END || continuation.kind == .EPS || continuation.kind == .B { return true }
+         // Nullable continuation: can't determine without enclosing FOLLOW context
+         if continuation.firstBS.contains(grammar.epsilonID) { return true }
++        // FIRST as words (`anyLexes`), the rare suppressed terminals one by one.
++        if !continuation.firstWords.isEmpty {
++            if anyLexes(continuation.firstWords, at: position) { return true }
++            for kID in continuation.firstSlowBS where !cachedLex(at: position, terminalID: kID, suppressesLeadingTrivia: true).isEmpty {
++                return true
++            }
++            return false
++        }
+         // Per-terminal LCNP iteration over FIRST(continuation)
+         for kID in continuation.firstBS {
+             if kID == grammar.epsilonID { continue }
+diff --git a/ApusApus/main.swift b/ApusApus/main.swift
+index 7b8c39b0..8300d0d0 100644
+--- a/ApusApus/main.swift
++++ b/ApusApus/main.swift
+@@ -33,6 +33,16 @@ let grammarURL = URL(fileURLWithPath: #filePath)
+ //    .appendingPathComponent("grammars/apusAmbiguous")
+     .appendingPathExtension("apus")
+ 
++// TEMP memory diagnostics: the process footprint at a few points.
++func footprintMB() -> Int {
++    var info = task_vm_info_data_t()
++    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
++    let kr = withUnsafeMutablePointer(to: &info) {
++        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
++    }
++    return kr == KERN_SUCCESS ? Int(info.phys_footprint) / 1_000_000 : -1
++}
++print("FOOT start", footprintMB())
+ let grammar: Grammar
+ do {
+     let apusParser = try ApusParser(fromFile: grammarURL)
+@@ -48,6 +58,7 @@ do {
+ }
+ 
+ let messageParser = MessageParser(grammar: grammar)
++print("FOOT grammar loaded", footprintMB())
+ 
+ print("grammar: \(grammarURL.lastPathComponent), messages: \(grammar.messages.count)")
+ if grammar.messages.isEmpty {
+@@ -80,6 +91,8 @@ for (mi, message) in grammar.messages.enumerated() {
+     }
+ 
+     let end = clock()
++    print("FOOT parsed", footprintMB())
++    if ProcessInfo.processInfo.environment["APUS_HOLD"] == "1" { print("HOLD", getpid()); fflush(stdout); sleep(40) }
+     let cpuTime = Double(end - start) / Double(CLOCKS_PER_SEC)
+ 
+     // Oracle: post-parse disambiguation (rules from grammar annotations)

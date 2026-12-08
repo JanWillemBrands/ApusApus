@@ -10,7 +10,7 @@ import ./PROOF_RUN.bend as R
 import ./PROOF_GLL.bend as G
 import ./PROOF_LAZY_WALK.bend as PW
 
-# THE LOGGED RUN IS THE LAZY RUN, AND ITS LOG PASSES THE CHECKS (LazyCNP.md, section 8, item 4,
+# THE LOGGED RUN IS THE LAZY RUN, AND ITS LOG PASSES THE CHECKS (LazyCNP.md, section 5,
 # stage 3). First the simulation: with its ghost ids erased and its log dropped, LAZY_LOG.bend's
 # run is LAZY.bend's, step for step.
 

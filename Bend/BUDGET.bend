@@ -2,7 +2,7 @@ import Base
 import ./CORE.bend as Core
 import ./GLL.bend as Gll
 
-# THE BUDGET OF THE LAZY PARSER (LazyCNP.md, section 8, item 4): the fuel one inline run needs at
+# THE BUDGET OF THE LAZY PARSER (LazyCNP.md, section 5): the fuel one inline run needs at
 # most, and whether a run finished. Proven in PROOF_BUDGET.bend (`lazy_finishes`).
 
 # The items of a right side from the dot on.

@@ -14,6 +14,12 @@ struct ProbeOutput: Codable {
         let yieldCount: Int
         let oraclePruned: Int
         let parseSeconds: Double
+        // Per-phase times and the process's peak resident memory (getrusage, bytes), for
+        // performance snapshots. The peak includes the grammar load and the reference parse.
+        let oracleSeconds: Double
+        let astSeconds: Double
+        let generateSeconds: Double
+        let peakResidentBytes: Int
     }
 
     let status: String
@@ -193,17 +199,27 @@ struct AdventProbe {
         var generatorDiagnostics: [String] = []
         var adventDump: String? = nil
 
+        var oracleSeconds = 0.0
+        var astSeconds = 0.0
+        var generateSeconds = 0.0
         if matched {
+            let oracleStart = Date()
             oraclePruned = Oracle(parser: parser, input: source).disambiguate()
+            oracleSeconds = Date().timeIntervalSince(oracleStart)
+            let astStart = Date()
             let builder = DerivationBuilder(parser: parser, input: source)
             if builder.buildAST() != nil {
                 builtTree = true
             }
+            astSeconds = Date().timeIntervalSince(astStart)
             ambiguityDiagnostics = builder.diagnostics.map(\.fingerprint)
             grammarCoverage = builder.coverage
 
+            let generateStart = Date()
             var generator = SwiftSyntaxGenerator(parser: parser, input: source)
-            if let tree = generator.generate() {
+            let generated = generator.generate()
+            generateSeconds = Date().timeIntervalSince(generateStart)
+            if let tree = generated {
                 generatedTree = true
                 adventDump = renderSwiftSyntaxNode(Syntax(tree), indent: 0)
             }
@@ -294,7 +310,11 @@ struct AdventProbe {
             crfCount: parser.crf.count,
             yieldCount: parser.yieldCount,
             oraclePruned: oraclePruned,
-            parseSeconds: parseSeconds
+            parseSeconds: parseSeconds,
+            oracleSeconds: oracleSeconds,
+            astSeconds: astSeconds,
+            generateSeconds: generateSeconds,
+            peakResidentBytes: Self.peakResidentBytes()
         )
 
         return ProbeOutput(
@@ -360,6 +380,13 @@ struct AdventProbe {
     }
 
     /// One line of `xcrun` output, or nil.
+    /// The process's peak resident memory so far (macOS reports `ru_maxrss` in bytes).
+    private static func peakResidentBytes() -> Int {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return Int(usage.ru_maxrss)
+    }
+
     private static func xcrun(_ arguments: [String]) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")

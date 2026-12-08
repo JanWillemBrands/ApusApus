@@ -103,7 +103,7 @@ X⟨m⟩ with m ⊆ rel(X):
 - Each clone keeps `name` and gets an `origin: GrammarNode` link. Anything keyed on names
   (SwiftSyntax converter, `@builder`, messages, diagnostics) keeps working.
 - The pass runs after `ApusParser` builds the graph and before `assignNameIDs`,
-  `propagateExcludeSets`, `populateBitSets` and first/follow. Later passes and Oracle
+  `propagateExcludeSets`, `populatePrediction` and first/follow. Later passes and Oracle
   registration then see the clones as ordinary nodes. Their FIRST/FOLLOW sets are more
   precise (for example, `closureExpression⟨stmtCondition, trailingClosure⟩` has no
   newline-opened alternative). That improves `testSelect`/`continuationViable` pruning,

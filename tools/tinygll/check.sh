@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# check.sh — check tinyGLL's two engines (LazyCNP.md, section 6).
+# check.sh — check tinyGLL's two engines (LazyCNP.md, section 4).
 #
 # Translates ApusApus's test grammars to tinyGLL (translate.py) and parses every case with
 # LazyCNP, with CNP, and with reference/ (CNP frozen on 2026-11-21, on the grammar as written).

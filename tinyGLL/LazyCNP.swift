@@ -13,7 +13,7 @@ import Foundation
 // registered, and are then the clusters CNP would have made. A path goes fast only beyond the
 // frontier, so no call runs fast on two paths; a call that read nothing is stamped, so none runs
 // fast twice on one path. So lazy CNP never does more than about twice CNP's work (LazyCNP.md,
-// section 6: the bound).
+// section 3: the bound).
 
 nonisolated final class LazyCNP: Parser {
 

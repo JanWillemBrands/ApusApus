@@ -48,12 +48,9 @@ extension MessageParser {
 
 final class YieldNavigator {
     private struct NodePos: Hashable { let id: ObjectIdentifier; let from: CharPosition }
-    private struct IJ: Hashable { let a, b: CharPosition }
     private struct SymbolIndex {
         var endsByI: [CharPosition: Set<CharPosition>] = [:]   // i → { j }
         var endsByK: [CharPosition: Set<CharPosition>] = [:]   // k → { j }
-        var spansIJ: Set<IJ> = []
-        var spansKJ: Set<IJ> = []
     }
 
     private let parser: MessageParser
@@ -71,8 +68,6 @@ final class YieldNavigator {
         for y in parser.yield(of: sym) {
             x.endsByI[y.i, default: []].insert(y.j)
             x.endsByK[y.k, default: []].insert(y.j)
-            x.spansIJ.insert(IJ(a: y.i, b: y.j))
-            x.spansKJ.insert(IJ(a: y.k, b: y.j))
         }
         indexes[sym.number] = x
         return x
@@ -86,16 +81,6 @@ final class YieldNavigator {
     /// Ends of `sym`'s yields whose PIVOT is `from` (`k == from`) — an RHS occurrence / slot.
     func ends(of sym: GrammarNode, pivot from: CharPosition) -> Set<CharPosition> {
         index(sym).endsByK[from] ?? []
-    }
-
-    /// Is there a yield of `sym` spanning exactly `[i, j]`?
-    func hasSpan(_ sym: GrammarNode, i: CharPosition, j: CharPosition) -> Bool {
-        index(sym).spansIJ.contains(IJ(a: i, b: j))
-    }
-
-    /// Is there a yield of `sym` with pivot `k` ending at `j`?
-    func hasPivotSpan(_ sym: GrammarNode, k: CharPosition, j: CharPosition) -> Bool {
-        index(sym).spansKJ.contains(IJ(a: k, b: j))
     }
 
     /// End positions reachable from `sym` starting at `from`.
