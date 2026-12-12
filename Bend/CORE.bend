@@ -183,6 +183,14 @@ def member(+x: Bsr, set: +List<Bsr>) -> Bool:
     case Con{y, rest}:
       Bool.or(bsrEq(x, y), member(x, rest))
 
+# No step twice in the list.
+def once(ys: +List<Bsr>) -> Bool:
+  match ys:
+    case Nil{}:
+      True{}
+    case Con{+y, +rest}:
+      Bool.and(Bool.not(member(y, rest)), once(rest))
+
 # Is every step of xs in the set?
 def allIn(xs: +List<Bsr>, +set: +List<Bsr>) -> Bool:
   match xs:

@@ -4,6 +4,7 @@ import ./SETS.bend as Sets
 import ./GLL.bend as Gll
 import ./CHECK.bend as Check
 import ./TABLES.bend as T
+import ./TABLES2.bend as T2
 import ./PREDICT.bend as Pr
 import ./VIEW.bend as View
 
@@ -26,6 +27,7 @@ import ./VIEW.bend as View
 type NPred is Data:
   Blind{pred: Gll.Pred}
   ByNeed{sets: +List<+List<Maybe<&2, Nat>>>, starts: +List<+List<Maybe<&2, Nat>>>, conts: +List<+List<+List<Maybe<&2, Nat>>>>}
+  ByNeed2{sets2: +List<+List<T2.TokPair>>, starts2: +List<+List<T2.TokPair>>, conts2: +List<+List<+List<T2.TokPair>>>}
 
 def admitsNeed(need: Core.Need, +sets: +List<+List<Maybe<&2, Nat>>>, +starts: +List<+List<Maybe<&2, Nat>>>, +index: Nat, +tok: Maybe<&2, Nat>) -> Bool:
   match need:
@@ -36,13 +38,25 @@ def admitsNeed(need: Core.Need, +sets: +List<+List<Maybe<&2, Nat>>>, +starts: +L
     case Core.Nothing{}:
       Gll.tokIn(tok, Gll.setAt(sets, index))
 
-# Does the predictor start production `index` for a caller with this need, before tok?
-def admitsBy(npred: NPred, +need: Core.Need, +index: Nat, +tok: Maybe<&2, Nat>) -> Bool:
+def admitsNeed2(need: Core.Need, +sets: +List<+List<T2.TokPair>>, +starts: +List<+List<T2.TokPair>>, +index: Nat, +la: T2.TokPair) -> Bool:
+  match need:
+    case Core.Something{}:
+      T2.pairIn(la, T2.setAt2(starts, index))
+    case Core.Anything{}:
+      T2.pairIn(la, T2.setAt2(sets, index))
+    case Core.Nothing{}:
+      T2.pairIn(la, T2.setAt2(sets, index))
+
+# Does the predictor start production `index` for a caller with this need, before the
+# lookahead la (the next token, and the one after it)?
+def admitsBy(npred: NPred, +need: Core.Need, +index: Nat, +la: T2.TokPair) -> Bool:
   match npred:
     case Blind{+pred}:
-      Gll.admits(pred, index, tok)
+      Gll.admits(pred, index, T2.nowOf(la))
     case ByNeed{+sets, +starts, conts}:
-      admitsNeed(need, sets, starts, index, tok)
+      admitsNeed(need, sets, starts, index, T2.nowOf(la))
+    case ByNeed2{+sets2, +starts2, conts2}:
+      admitsNeed2(need, sets2, starts2, index, la)
 
 def contsAt(xs: +List<+List<+List<Maybe<&2, Nat>>>>, n: Nat) -> +List<+List<Maybe<&2, Nat>>>:
   match xs n:
@@ -54,15 +68,27 @@ def contsAt(xs: +List<+List<+List<Maybe<&2, Nat>>>>, n: Nat) -> +List<+List<Mayb
       contsAt(rest, m)
 
 # May a caller waiting at dot e of production q be resumed before tok?
-def contAdmits(npred: NPred, +q: Nat, +e: Nat, +tok: Maybe<&2, Nat>) -> Bool:
+def conts2At(xs: +List<+List<+List<T2.TokPair>>>, n: Nat) -> +List<+List<T2.TokPair>>:
+  match xs n:
+    case Nil{} _:
+      []
+    case Con{+x, rest} 0n:
+      x
+    case Con{x, +rest} 1n+(+m):
+      conts2At(rest, m)
+
+# May a caller waiting at dot e of production q be resumed before the lookahead la?
+def contAdmits(npred: NPred, +q: Nat, +e: Nat, +la: T2.TokPair) -> Bool:
   match npred:
     case Blind{pred}:
       True{}
     case ByNeed{sets, starts, +conts}:
-      Gll.tokIn(tok, Gll.setAt(contsAt(conts, q), e))
+      Gll.tokIn(T2.nowOf(la), Gll.setAt(contsAt(conts, q), e))
+    case ByNeed2{sets2, starts2, +conts2}:
+      T2.pairIn(la, T2.setAt2(conts2At(conts2, q), e))
 
 # The descriptors that start nonterminal x's productions at i for a caller with this need.
-def productionsBy(grammar: +List<Core.Production>, +npred: NPred, +need: Core.Need, +tok: Maybe<&2, Nat>, +x: Nat, +index: Nat, +i: Nat) -> +List<Gll.Desc>:
+def productionsBy(grammar: +List<Core.Production>, +npred: NPred, +need: Core.Need, +tok: T2.TokPair, +x: Nat, +index: Nat, +i: Nat) -> +List<Gll.Desc>:
   match grammar:
     case Nil{}:
       []
@@ -85,12 +111,31 @@ def suffixSets(+x: Nat, items: +List<Core.Sym>, +firsts: +List<T.FirstFact>, +fo
     case Con{+s, +rest}:
       T.predictOf(x, s <> rest, firsts, follows, nulls) <> suffixSets(x, rest, firsts, follows, nulls)
 
+# What can continue after each dot of a right side, two tokens: the admitted pairs of the rest.
+def suffix2Sets(+x: Nat, items: +List<Core.Sym>, +pairs: +List<T2.PairFact>, +ones: +List<T.FirstFact>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>, +follow2: +List<T2.PairFact>, +nulls: +List<Nat>) -> +List<+List<T2.TokPair>>:
+  match items:
+    case Nil{}:
+      [T2.predict2Of(x, [], pairs, ones, firsts, follows, follow2, nulls)]
+    case Con{+s, +rest}:
+      T2.predict2Of(x, s <> rest, pairs, ones, firsts, follows, follow2, nulls) <> suffix2Sets(x, rest, pairs, ones, firsts, follows, follow2, nulls)
+
+def conts2Of(prods: +List<Core.Production>, +pairs: +List<T2.PairFact>, +ones: +List<T.FirstFact>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>, +follow2: +List<T2.PairFact>, +nulls: +List<Nat>) -> +List<+List<+List<T2.TokPair>>>:
+  match prods:
+    case Nil{}:
+      []
+    case Con{Core.Production{+lhs, +rhs}, rest}:
+      suffix2Sets(lhs, rhs, pairs, ones, firsts, follows, follow2, nulls) <> conts2Of(rest, pairs, ones, firsts, follows, follow2, nulls)
+
 def contsOf(prods: +List<Core.Production>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>, +nulls: +List<Nat>) -> +List<+List<+List<Maybe<&2, Nat>>>>:
   match prods:
     case Nil{}:
       []
     case Con{Core.Production{+lhs, +rhs}, rest}:
       suffixSets(lhs, rhs, firsts, follows, nulls) <> contsOf(rest, firsts, follows, nulls)
+
+# The LL(2) predictor: the pairs of TABLES2.bend instead of the predict sets.
+def byNeed2Of(+grammar: +List<Core.Production>, +pairs: +List<T2.PairFact>, +ones: +List<T.FirstFact>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>, +follow2: +List<T2.PairFact>, +nulls: +List<Nat>) -> NPred:
+  ByNeed2{T2.predict2Sets(grammar, pairs, ones, firsts, follows, follow2, nulls), T2.start2Sets(grammar, pairs, ones, firsts, follows, nulls), conts2Of(grammar, pairs, ones, firsts, follows, follow2, nulls)}
 
 def byNeedOf(+grammar: +List<Core.Production>, +firsts: +List<T.FirstFact>, +follows: +List<T.FollowFact>, +nulls: +List<Nat>) -> NPred:
   ByNeed{Pr.predictSets(grammar, firsts, follows, nulls), startsOf(grammar, firsts, nulls), contsOf(grammar, firsts, follows, nulls)}
@@ -101,7 +146,7 @@ def byNeedOf(+grammar: +List<Core.Production>, +firsts: +List<T.FirstFact>, +fol
 def edgeSeeds(+grammar: +List<Core.Production>, +npred: NPred, +input: +List<Nat>, key: Gll.CKey, edge: Gll.Edge, +s: Gll.GState) -> Bool:
   match key edge:
     case Gll.CKey{+x, +i} Gll.Edge{+q, +d, +k}:
-      Check.allSeen(productionsBy(grammar, npred, Gll.needAt(grammar, q, d), Core.tokAt(input, i), x, 0n, i), s)
+      Check.allSeen(productionsBy(grammar, npred, Gll.needAt(grammar, q, d), T2.laAt(input, i), x, 0n, i), s)
 
 def allSeeded(rs: +List<Gll.Ret>, +npred: NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, +s: Gll.GState) -> Bool:
   match rs:
@@ -115,7 +160,7 @@ def allSeeded(rs: +List<Gll.Ret>, +npred: NPred, +grammar: +List<Core.Production
 def edgeOkN(edge: Gll.Edge, +npred: NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, +kc: Nat, +j: Nat, +s: Gll.GState) -> Bool:
   match edge:
     case Gll.Edge{+index, +dot, +k}:
-      Check.resumeOk(Bool.and(Gll.needHolds(Gll.needAt(grammar, index, dot), kc, j), contAdmits(npred, index, 1n+dot, Core.tokAt(input, j))), index, dot, k, kc, j, s)
+      Check.resumeOk(Bool.and(Gll.needHolds(Gll.needAt(grammar, index, dot), kc, j), contAdmits(npred, index, 1n+dot, T2.laAt(input, j))), index, dot, k, kc, j, s)
 
 def hitOkN(hit: Bool, +edge: Gll.Edge, +npred: NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, +kc: Nat, +j: Nat, +s: Gll.GState) -> Bool:
   match hit:
@@ -145,7 +190,7 @@ def closedByNeed(+npred: NPred, +grammar: +List<Core.Production>, +input: +List<
 
 # The root: its cluster, and its seeds for a caller that accepts anything.
 def rootSeeded(+npred: NPred, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +s: Gll.GState) -> Bool:
-  Bool.and(Gll.keyIn(Gll.CKey{start, 0n}, Check.clustersOf(s)), Check.allSeen(productionsBy(grammar, npred, Core.Anything{}, Core.tokAt(input, 0n), start, 0n, 0n), s))
+  Bool.and(Gll.keyIn(Gll.CKey{start, 0n}, Check.clustersOf(s)), Check.allSeen(productionsBy(grammar, npred, Core.Anything{}, T2.laAt(input, 0n), start, 0n, 0n), s))
 
 # Hand out the steps of a state that passes the check.
 def checkedBy(+npred: NPred, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +s: Gll.GState) -> Maybe<&2, +List<Core.Bsr>>:
@@ -161,7 +206,7 @@ def admitsAllN(f: +List<Core.Tree>, items: +List<Core.Sym>, +p: Nat, +d: Nat, +g
       admitsAllN(ts, rest, p, 1n+d, grammar, npred, input, 1n+k)
     case Con{Core.Node{+q, +ch}, +ts} Con{Core.Nonterminal{x, +need}, +rest}:
       +far = {Nat.add(k, Core.width(Core.Node{q, ch})) : Nat}
-      Bool.and(Bool.and(admitsBy(npred, need, q, Core.tokAt(input, k)), contAdmits(npred, p, 1n+d, Core.tokAt(input, far))),
+      Bool.and(Bool.and(admitsBy(npred, need, q, T2.laAt(input, k)), contAdmits(npred, p, 1n+d, T2.laAt(input, far))),
         Bool.and(admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, npred, input, k), admitsAllN(ts, rest, p, 1n+d, grammar, npred, input, far)))
     case Con{Core.Leaf{a}, ts} Nil{}:
       True{}
@@ -178,7 +223,7 @@ def admitsRoot(tree: Core.Tree, +grammar: +List<Core.Production>, +npred: NPred,
     case Core.Leaf{a}:
       True{}
     case Core.Node{+q, +ch}:
-      Bool.and(admitsBy(npred, Core.Anything{}, q, Core.tokAt(input, 0n)), admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, npred, input, 0n))
+      Bool.and(admitsBy(npred, Core.Anything{}, q, T2.laAt(input, 0n)), admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, npred, input, 0n))
 
 # ======== THE VIEW BY NEED ========
 #
@@ -191,7 +236,7 @@ def seedsByReturns(rs: +List<Gll.Ret>, +npred: NPred, +grammar: +List<Core.Produ
     case Nil{}:
       []
     case Con{Gll.Ret{Gll.CKey{+x, +i}, Gll.Edge{+q, +d, +k}}, rest}:
-      List.append(&2, Gll.Desc, productionsBy(grammar, npred, Gll.needAt(grammar, q, d), Core.tokAt(input, i), x, 0n, i), seedsByReturns(rest, npred, grammar, input))
+      List.append(&2, Gll.Desc, productionsBy(grammar, npred, Gll.needAt(grammar, q, d), T2.laAt(input, i), x, 0n, i), seedsByReturns(rest, npred, grammar, input))
 
 def addIf(seen: Bool, +x: Gll.Desc, xs: +List<Gll.Desc>) -> +List<Gll.Desc>:
   match seen:
@@ -232,7 +277,7 @@ def growSeeds(fuel: Nat, +npred: NPred, +grammar: +List<Core.Production>, +input
       pickDescs(isNilD(more), ds, growSeeds(f, npred, grammar, input, List.append(&2, Gll.Desc, more, ds)))
 
 def viewBy(fuel: Nat, +npred: NPred, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +steps: +List<Core.Bsr>) -> Gll.GState:
-  +base = {newDescs(List.append(&2, Gll.Desc, View.stepDescs(steps), productionsBy(grammar, npred, Core.Anything{}, Core.tokAt(input, 0n), start, 0n, 0n)), []) : +List<Gll.Desc>}
+  +base = {newDescs(List.append(&2, Gll.Desc, View.stepDescs(steps), productionsBy(grammar, npred, Core.Anything{}, T2.laAt(input, 0n), start, 0n, 0n)), []) : +List<Gll.Desc>}
   +ds = {growSeeds(fuel, npred, grammar, input, base) : +List<Gll.Desc>}
   Gll.GState{ds, [], Gll.CKey{start, 0n} <> View.callsOf(ds, grammar, []), View.returnsOf(ds, grammar), View.popsOf(ds, grammar), steps}
 
@@ -256,6 +301,19 @@ def checkByTables(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +inp
   +follows = T.growFollows(f, grammar, firsts, nulls, [T.FollowFact{start, None{}}])
   tablesPick(Pr.tablesClosed(grammar, start, nulls, firsts, follows), f, grammar, start, input, byNeedOf(grammar, firsts, follows, nulls), steps)
 
+# The same with two tokens of lookahead (TABLES2.bend), as ApusApus predicts: handed out only
+# when the LL(1) and the LL(2) tables are closed (`need2_every_parse_step`).
+def checkByTables2(fuel: Nat, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>, +steps: +List<Core.Bsr>) -> Maybe<&2, +List<Core.Bsr>>:
+  +f = fuel
+  +nulls = Sets.growNulls(f, grammar, [])
+  +firsts = T.growFirsts(f, grammar, nulls, [])
+  +follows = T.growFollows(f, grammar, firsts, nulls, [T.FollowFact{start, None{}}])
+  +ones = T2.growOnes(f, grammar, nulls, [])
+  +pairs = T2.growPairs(f, grammar, ones, firsts, nulls, [])
+  +follow2 = T2.growFollow2(f, grammar, pairs, ones, firsts, follows, nulls, [T2.PairFact{start, T2.TokPair{None{}, None{}}}])
+  tablesPick(Bool.and(Pr.tablesClosed(grammar, start, nulls, firsts, follows), T2.tables2Closed(grammar, start, pairs, ones, firsts, follows, follow2, nulls)),
+    f, grammar, start, input, byNeed2Of(grammar, pairs, ones, firsts, follows, follow2, nulls), steps)
+
 # ======== GLL, SEEDING BY NEED ========
 #
 # GLL.bend's engine with one rule changed: a call seeds the productions its caller's need
@@ -276,7 +334,7 @@ def callBy(+npred: NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, 
   match s:
     case Gll.GState{seen, todo, +cs, rs, ps, ys}:
       +key = {Gll.CKey{x, i} : Gll.CKey}
-      callPickBy(Gll.keyIn(key, cs), grammar, key, Gll.Edge{q, d, k}, productionsBy(grammar, npred, Gll.needAt(grammar, q, d), Core.tokAt(input, i), x, 0n, i), Gll.GState{seen, todo, cs, rs, ps, ys})
+      callPickBy(Gll.keyIn(key, cs), grammar, key, Gll.Edge{q, d, k}, productionsBy(grammar, npred, Gll.needAt(grammar, q, d), T2.laAt(input, i), x, 0n, i), Gll.GState{seen, todo, cs, rs, ps, ys})
 
 def stepItemBy(item: Maybe<&2, Core.Sym>, +npred: NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, +index: Nat, +dot: Nat, +k: Nat, +i: Nat, s: Gll.GState) -> Gll.GState:
   match item:
@@ -302,4 +360,4 @@ def runBy(fuel: Nat, +npred: NPred, +grammar: +List<Core.Production>, +input: +L
       runBy(f, npred, grammar, input, stepBy(d, npred, grammar, input, Gll.GState{seen, rest, cs, rs, ps, ys}))
 
 def parseBy(fuel: Nat, +npred: NPred, +grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat>) -> Gll.GRun:
-  runBy(fuel, npred, grammar, input, Gll.withDescs(productionsBy(grammar, npred, Core.Anything{}, Core.tokAt(input, 0n), start, 0n, 0n), Gll.GState{[], [], [Gll.CKey{start, 0n}], [], [], []}))
+  runBy(fuel, npred, grammar, input, Gll.withDescs(productionsBy(grammar, npred, Core.Anything{}, T2.laAt(input, 0n), start, 0n, 0n), Gll.GState{[], [], [Gll.CKey{start, 0n}], [], [], []}))

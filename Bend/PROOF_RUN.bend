@@ -1674,14 +1674,9 @@ def with_desc(grammar, input, d, s, kd, bd):
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
       add_desc_pick(Gll.descIn(d, seen), grammar, input, d, seen, todo, cs, rs, ps, ys, {==}, kd, bd)
 
-def add_step_pick(known: Bool, +grammar: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
-  +ek: {Core.member(y, ys) == known : Bool},
+def add_step(+grammar: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
   +bs: {Run.stepBound(y, grammar, input) == True{} : Bool})
-  -> Adds(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys})) & {Check.stepIn(y, Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys})) == True{} : Bool}:
-  match known:
-    case True{}:
-      (adds_refl(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}), ek)
-    case False{}:
+  -> Adds(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.GState{seen, todo, cs, rs, ps, y <> ys}) & {Check.stepIn(y, Gll.GState{seen, todo, cs, rs, ps, y <> ys}) == True{} : Bool}:
       +s = {Gll.GState{seen, todo, cs, rs, ps, ys} : Gll.GState}
       +t = {Gll.GState{seen, todo, cs, rs, ps, y <> ys} : Gll.GState}
       (adds_make(grammar, input, s, t, same_grows(seen, seen, todo, todo, cs, rs, ps, ys, y <> ys, C.desc_refl(seen), C.step_weaken(ys, y, ys, C.step_refl(ys))),
@@ -1700,7 +1695,7 @@ law with_step:
 def with_step(grammar, input, y, s, bs):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      add_step_pick(Core.member(y, ys), grammar, input, y, seen, todo, cs, rs, ps, ys, {==}, bs)
+      add_step(grammar, input, y, seen, todo, cs, rs, ps, ys, bs)
 
 # Two adding operations in a row; the second's growth carries the first's posts along.
 def adds_seq2(+grammar: +List<Core.Production>, +input: +List<Nat>, +s: Gll.GState, +s1: Gll.GState, +t: Gll.GState, a1: Adds(grammar, input, s, s1),

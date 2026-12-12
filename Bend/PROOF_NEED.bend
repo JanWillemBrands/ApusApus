@@ -7,6 +7,7 @@ import ./NEED.bend as N
 import ./PROOF_GLL.bend as G
 import ./SETS.bend as Sets
 import ./TABLES.bend as T
+import ./TABLES2.bend as T2
 import ./PREDICT.bend as Pr
 import ./PROOF_PRUNE.bend as P
 import ./PROOF_LL1.bend as L
@@ -86,7 +87,7 @@ law seed_seen_n:
   for +s: Gll.GState
   for +npred: N.NPred
   for +need: Core.Need
-  for +tok: Maybe<&2, Nat>
+  for +tok: T2.TokPair
   for +h: {Core.lhsIs(g, q, x) == True{} : Bool}
   for +ha: {N.admitsBy(npred, need, Nat.add(base, q), tok) == True{} : Bool}
   for +all: {Check.allSeen(N.productionsBy(g, npred, need, tok, x, base, i), s) == True{} : Bool}
@@ -214,7 +215,7 @@ def node_rest_n(+npred: N.NPred, +grammar: +List<Core.Production>, +input: +List
   +lhs: {Core.lhsIs(grammar, q2, x) == True{} : Bool},
   +nk: {Core.needOk(need, Core.width(Core.Node{q2, ch})) == True{} : Bool},
   +rt: {Check.retIn(Gll.CKey{x, k}, Gll.Edge{q, d, ks}, Check.returnsOf(s)) == True{} : Bool},
-  +hk: {N.contAdmits(npred, q, 1n+d, Core.tokAt(input, Nat.add(k, Core.width(Core.Node{q2, ch})))) == True{} : Bool},
+  +hk: {N.contAdmits(npred, q, 1n+d, T2.laAt(input, Nat.add(k, Core.width(Core.Node{q2, ch})))) == True{} : Bool},
   below: G.Walked(grammar, s, q2, k, ch, 0n, k),
   recTs: {Check.seenIn(Gll.Desc{q, 1n+d, ks, Nat.add(k, Core.width(Core.Node{q2, ch}))}, s) == True{} : Bool} -> G.Walked(grammar, s, q, ks, ts, 1n+d, Nat.add(k, Core.width(Core.Node{q2, ch}))))
   -> G.Walked(grammar, s, q, ks, Core.Node{q2, ch} <> ts, d, k):
@@ -225,8 +226,8 @@ def node_rest_n(+npred: N.NPred, +grammar: +List<Core.Production>, +input: +List
       +ep = ret_ok_n(Check.returnsOf(s), Gll.CKey{x, k}, edge, npred, grammar, input, Check.popsOf(s), s, nd_returns(npred, grammar, input, s, hc), rt)
       +eo = pop_ok_n(Check.popsOf(s), x, k, edge, far, npred, grammar, input, s, ep, G.pop_at(grammar, s, q2, x, ch, k, lhs, pc))
       +nh = G.need_here(grammar, q, d, x, need, rest, k, Core.width(Core.Node{q2, ch}), ie, nk)
-      +nb = {Bool.and(Gll.needHolds(Gll.needAt(grammar, q, d), k, far), N.contAdmits(npred, q, 1n+d, Core.tokAt(input, far))) : Bool}
-      +both = G.resume_parts(nb, q, d, ks, k, far, s, Lemma.and_true_intro(Gll.needHolds(Gll.needAt(grammar, q, d), k, far), N.contAdmits(npred, q, 1n+d, Core.tokAt(input, far)), nh, hk), eo)
+      +nb = {Bool.and(Gll.needHolds(Gll.needAt(grammar, q, d), k, far), N.contAdmits(npred, q, 1n+d, T2.laAt(input, far))) : Bool}
+      +both = G.resume_parts(nb, q, d, ks, k, far, s, Lemma.and_true_intro(Gll.needHolds(Gll.needAt(grammar, q, d), k, far), N.contAdmits(npred, q, 1n+d, T2.laAt(input, far)), nh, hk), eo)
       +seen = Lemma.and_true_left(Check.seenIn(Gll.Desc{q, 1n+d, ks, far}, s), Check.stepIn(Core.Bsr{q, 1n+d, ks, k, far}, s), both)
       +step = Lemma.and_true_right_side(Check.seenIn(Gll.Desc{q, 1n+d, ks, far}, s), Check.stepIn(Core.Bsr{q, 1n+d, ks, k, far}, s), both)
       G.node_join(grammar, s, q, ks, q2, ch, ts, d, k, step, oc, sc, recTs(seen))
@@ -293,9 +294,9 @@ def walk_n(f, items, npred, grammar, input, s, hc, q, d, ks, k, ie, r, sd, ad):
       +ok = G.desc_item(grammar, input, s, q, d, ks, k, Core.Nonterminal{x, need}, rest, ie, G.desc_ok(Check.seenOf(s), Gll.Desc{q, d, ks, k}, grammar, input, s, nd_descs(npred, grammar, input, s, hc), sd))
       +cl = Lemma.and_true_left(Gll.keyIn(Gll.CKey{x, k}, Check.clustersOf(s)), Check.retIn(Gll.CKey{x, k}, Gll.Edge{q, d, ks}, Check.returnsOf(s)), ok)
       +re = Lemma.and_true_right_side(Gll.keyIn(Gll.CKey{x, k}, Check.clustersOf(s)), Check.retIn(Gll.CKey{x, k}, Gll.Edge{q, d, ks}, Check.returnsOf(s)), ok)
-      +tok = Core.tokAt(input, k)
+      +tok = T2.laAt(input, k)
       +adb = {N.admitsBy(npred, need, q2, tok) : Bool}
-      +adk = {N.contAdmits(npred, q, 1n+d, Core.tokAt(input, far)) : Bool}
+      +adk = {N.contAdmits(npred, q, 1n+d, T2.laAt(input, far)) : Bool}
       +adh = {Bool.and(adb, adk) : Bool}
       +adc = {N.admitsAllN(ch, Core.rhsOf(grammar, q2), q2, 0n, grammar, npred, input, k) : Bool}
       +adt = {N.admitsAllN(ts, rest, q, 1n+d, grammar, npred, input, far) : Bool}
@@ -336,7 +337,7 @@ def tree_steps_n(tree, npred, grammar, start, input, s, hc, hr, rr, ad):
       +left = Lemma.and_true_left(own, Core.reads([], grammar, [], input, Nat.add(0n, w)), rr)
       +lhs = Lemma.and_true_left(Core.lhsIs(grammar, q, start), True{}, Lemma.and_true_left(head, Core.reads(ch, grammar, Core.rhsOf(grammar, q), input, 0n), left))
       +rc = Lemma.and_true_right_side(head, Core.reads(ch, grammar, Core.rhsOf(grammar, q), input, 0n), left)
-      +tok = {Core.tokAt(input, 0n) : Maybe<&2, Nat>}
+      +tok = {T2.laAt(input, 0n) : T2.TokPair}
       +adh = {N.admitsBy(npred, Core.Anything{}, q, tok) : Bool}
       +adc = {N.admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, npred, input, 0n) : Bool}
       +rs = Lemma.and_true_right_side(Gll.keyIn(Gll.CKey{start, 0n}, Check.clustersOf(s)), Check.allSeen(N.productionsBy(grammar, npred, Core.Anything{}, tok, start, 0n, 0n), s), hr)
@@ -461,7 +462,7 @@ def need_admits(need: Core.Need, +w: +List<Nat>, +grammar: +List<Core.Production
   +nk: {Core.needOk(need, Core.width(Core.Node{q, ch})) == True{} : Bool},
   +rc: {Core.reads(ch, grammar, Core.rhsOf(grammar, q), input, k) == True{} : Bool},
   +ad: {Gll.admits(Gll.Allowed{Pr.predictSets(grammar, firsts, follows, nulls)}, q, Core.tokAt(input, k)) == True{} : Bool})
-  -> {N.admitsBy(N.byNeedOf(grammar, firsts, follows, nulls), need, q, Core.tokAt(input, k)) == True{} : Bool}:
+  -> {N.admitsBy(N.byNeedOf(grammar, firsts, follows, nulls), need, q, T2.laAt(input, k)) == True{} : Bool}:
   match need:
     case Core.Something{}:
       some_first(w, grammar, firsts, nulls, q, z, ch, input, k, cn, cf, hl, ew, nk, rc)
@@ -671,7 +672,7 @@ def admits_walk_n(fs, items, grammar, start, input, firsts, follows, nulls, root
       +cs2 = Equal.trans(+List<Maybe<&2, Nat>>, Gll.setAt(N.contsAt(N.contsOf(grammar, firsts, follows, nulls), p), 1n+d), T.predictOf(Gll.lhsOf(grammar, p), rest, firsts, follows, nulls), T.predictOf(y, rest, firsts, follows, nulls),
         conts_at(grammar, p, firsts, follows, nulls, d, Core.Nonterminal{z, need}, rest, ie), Equal.cong(Nat, +List<Maybe<&2, Nat>>, v => T.predictOf(v, rest, firsts, follows, nulls), Gll.lhsOf(grammar, p), y, hy))
       +kt = PPr.tok_in_of(T.predictOf(y, rest, firsts, follows, nulls), Core.tokAt(input, far), ci)
-      +kont = Equal.trans(Bool, N.contAdmits(np, p, 1n+d, Core.tokAt(input, far)), Gll.tokIn(Core.tokAt(input, far), T.predictOf(y, rest, firsts, follows, nulls)), True{},
+      +kont = Equal.trans(Bool, N.contAdmits(np, p, 1n+d, T2.laAt(input, far)), Gll.tokIn(Core.tokAt(input, far), T.predictOf(y, rest, firsts, follows, nulls)), True{},
         Equal.cong(+List<Maybe<&2, Nat>>, Bool, v => Gll.tokIn(Core.tokAt(input, far), v), Gll.setAt(N.contsAt(N.contsOf(grammar, firsts, follows, nulls), p), 1n+d), T.predictOf(y, rest, firsts, follows, nulls), cs2), kt)
       # FOLLOW for the children
       +item = {T.itemOk(Core.Nonterminal{z, need}, rest, y, firsts, follows, nulls) : Bool}
@@ -685,8 +686,8 @@ def admits_walk_n(fs, items, grammar, start, input, firsts, follows, nulls, root
       +skc = PT.follow_closed_at(grammar, q, z, firsts, follows, nulls, cfo, hl)
       +aC = {N.admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, np, input, k) : Bool}
       +aT = {N.admitsAllN(ts, rest, p, 1n+d, grammar, np, input, far) : Bool}
-      Lemma.and_true_intro(Bool.and(N.admitsBy(np, need, q, Core.tokAt(input, k)), N.contAdmits(np, p, 1n+d, Core.tokAt(input, far))), Bool.and(aC, aT),
-        Lemma.and_true_intro(N.admitsBy(np, need, q, Core.tokAt(input, k)), N.contAdmits(np, p, 1n+d, Core.tokAt(input, far)), adn, kont),
+      Lemma.and_true_intro(Bool.and(N.admitsBy(np, need, q, T2.laAt(input, k)), N.contAdmits(np, p, 1n+d, T2.laAt(input, far))), Bool.and(aC, aT),
+        Lemma.and_true_intro(N.admitsBy(np, need, q, T2.laAt(input, k)), N.contAdmits(np, p, 1n+d, T2.laAt(input, far)), adn, kont),
         Lemma.and_true_intro(aC, aT,
           admits_walk_n(ch, Core.rhsOf(grammar, q), grammar, start, input, firsts, follows, nulls, root, rr, rl, cn, cf, cfo, cs, cr, k, rc, ic,
             q, 0n, z, {==}, G.lhs_of(grammar, q, z, hl), pfc, skc),
@@ -734,7 +735,7 @@ def admits_root(+grammar: +List<Core.Production>, +start: Nat, +input: +List<Nat
       +pf0 = Equal.trans(Bool, T.followHas(start, Core.tokAt(input, G.endOf(ch, 0n)), follows), T.followHas(start, None{}, follows), True{},
         Equal.cong(Maybe<&2, Nat>, Bool, v => T.followHas(start, v, follows), Core.tokAt(input, G.endOf(ch, 0n)), None{}, te), cs)
       +np = {N.byNeedOf(grammar, firsts, follows, nulls) : N.NPred}
-      Lemma.and_true_intro(N.admitsBy(np, Core.Anything{}, q, Core.tokAt(input, 0n)), N.admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, np, input, 0n), ad,
+      Lemma.and_true_intro(N.admitsBy(np, Core.Anything{}, q, T2.laAt(input, 0n)), N.admitsAllN(ch, Core.rhsOf(grammar, q), q, 0n, grammar, np, input, 0n), ad,
         admits_walk_n(ch, Core.rhsOf(grammar, q), grammar, start, input, firsts, follows, nulls, t, rr, rl, cn, cf, cfo, cs, cr, 0n, rc, ic,
           q, 0n, start, {==}, G.lhs_of(grammar, q, start, hl), pf0, PT.follow_closed_at(grammar, q, start, firsts, follows, nulls, cfo, hl)))
 

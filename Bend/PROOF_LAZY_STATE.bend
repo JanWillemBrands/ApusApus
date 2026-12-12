@@ -124,15 +124,10 @@ def st_step2(+g: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr,
       ((R.returns_grow(rs, g, input, ps, s, t, gr, h3), (h4, (h5, (h6, (h7, (h8, (h9, (h10, h12)))))))),
         (hin, (gr, (C.desc_refl(todo), R.nq_sub(seen, seen, todo, C.desc_refl(seen))))))
 
-def step_pick(known: Bool, +g: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr,
+def step_pick(+g: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr,
   +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
-  +ek: {Core.member(y, ys) == known : Bool},
   p: SInv(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}))
-  -> StOut(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys}), Check.stepIn(y, Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys}))):
-  match known:
-    case True{}:
-      st_refl(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Core.member(y, ys), ek, p)
-    case False{}:
+  -> StOut(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.GState{seen, todo, cs, rs, ps, y <> ys}, Check.stepIn(y, Gll.GState{seen, todo, cs, rs, ps, y <> ys})):
       +s = {Gll.GState{seen, todo, cs, rs, ps, ys} : Gll.GState}
       +t = {Gll.GState{seen, todo, cs, rs, ps, y <> ys} : Gll.GState}
       +gr = Lemma.and_true_intro(Run.subDescs(seen, seen), Bool.and(Run.subKeys(cs, cs), Bool.and(Run.subRets(rs, rs), Bool.and(Run.subPops(ps, ps), Core.allIn(ys, y <> ys)))), C.desc_refl(seen),
@@ -153,7 +148,7 @@ law step_ok:
 def step_ok(g, input, y, s, p):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      step_pick(Core.member(y, ys), g, input, y, seen, todo, cs, rs, ps, ys, {==}, p)
+      step_pick(g, input, y, seen, todo, cs, rs, ps, ys, p)
 
 law empty_ok:
   for dot: Nat

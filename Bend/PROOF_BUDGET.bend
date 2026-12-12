@@ -1237,13 +1237,9 @@ def with_desc_good(g, input, d, s, hw, bd):
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
       desc_pick(Gll.descIn(d, seen), g, input, d, seen, todo, cs, rs, ps, ys, {==}, hw, bd)
 
-def step_pick(known: Bool, +g: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
+def step_pick(+g: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
   +hw: {wfOf(g, input, seen, todo, rs, ps) == True{} : Bool})
-  -> {good(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys})) == True{} : Bool}:
-  match known:
-    case True{}:
-      good_refl(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, hw)
-    case False{}:
+  -> {good(g, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.GState{seen, todo, cs, rs, ps, y <> ys}) == True{} : Bool}:
       good_same(g, input, seen, todo, cs, cs, rs, rs, ps, ps, ys, y <> ys, hw)
 
 law with_step_good:
@@ -1257,7 +1253,7 @@ law with_step_good:
 def with_step_good(g, input, y, s, hw):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      step_pick(Core.member(y, ys), g, input, y, seen, todo, cs, rs, ps, ys, hw)
+      step_pick(g, input, y, seen, todo, cs, rs, ps, ys, hw)
 
 law empty_good:
   for dot: Nat

@@ -229,12 +229,8 @@ def gstep_trans(+grammar: +List<Core.Production>, +input: +List<Nat>, +s: Gll.GS
 def gstep_refl(+grammar: +List<Core.Production>, +input: +List<Nat>, +s: Gll.GState, +h: {Run.groundOk(grammar, input, s) == True{} : Bool}) -> GStep(grammar, input, s, s):
   (h, C.step_refl(Check.stepsOf(s)))
 
-def step_pick_g(b: Bool, +grammar: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
-  +gy: {Run.groundedIn(y, grammar, input, ys) == True{} : Bool}, +h: {Run.groundOk(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}) == True{} : Bool}) -> GStep(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.stepPick(b, y, Gll.GState{seen, todo, cs, rs, ps, ys})):
-  match b:
-    case True{}:
-      gstep_refl(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, h)
-    case False{}:
+def step_g(+grammar: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
+  +gy: {Run.groundedIn(y, grammar, input, ys) == True{} : Bool}, +h: {Run.groundOk(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}) == True{} : Bool}) -> GStep(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.GState{seen, todo, cs, rs, ps, y <> ys}):
       +SG = {Run.stepsGrounded(ys, grammar, input) : Bool}
       +DG = {Run.descsGrounded(seen, ys) : Bool}
       +RG = {Run.retsGrounded(rs, grammar, ys) : Bool}
@@ -254,7 +250,7 @@ def step_pick_g(b: Bool, +grammar: +List<Core.Production>, +input: +List<Nat>, +
 def with_step_g(+grammar: +List<Core.Production>, +input: +List<Nat>, +y: Core.Bsr, s: Gll.GState, +gy: {Run.groundedIn(y, grammar, input, Check.stepsOf(s)) == True{} : Bool}, +h: {Run.groundOk(grammar, input, s) == True{} : Bool}) -> GStep(grammar, input, s, Gll.withStep(y, s)):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      step_pick_g(Core.member(y, ys), grammar, input, y, seen, todo, cs, rs, ps, ys, gy, h)
+      step_g(grammar, input, y, seen, todo, cs, rs, ps, ys, gy, h)
 
 def desc_pick_g(b: Bool, +grammar: +List<Core.Production>, +input: +List<Nat>, +d: Gll.Desc, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
   +gd: {Run.descGround(d, ys) == True{} : Bool}, +h: {Run.groundOk(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}) == True{} : Bool}) -> GStep(grammar, input, Gll.GState{seen, todo, cs, rs, ps, ys}, Gll.descPick(b, d, Gll.GState{seen, todo, cs, rs, ps, ys})):
@@ -278,28 +274,16 @@ def with_desc_g(+grammar: +List<Core.Production>, +input: +List<Nat>, +d: Gll.De
 
 # ======== A DESCRIPTOR AND ITS STEP ========
 
-def commute2(b1: Bool, b2: Bool, +d: Gll.Desc, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
-  +e1: {Gll.descIn(d, seen) == b1 : Bool}, +e2: {Core.member(y, ys) == b2 : Bool})
-  -> {Gll.withStep(y, Gll.descPick(b1, d, Gll.GState{seen, todo, cs, rs, ps, ys})) == Gll.withDesc(d, Gll.stepPick(b2, y, Gll.GState{seen, todo, cs, rs, ps, ys})) : Gll.GState}:
-  match b1 b2:
-    case True{} True{}:
-      %Equal.sym(Bool, Core.member(y, ys), True{}, e2) : {Gll.stepPick(_, y, Gll.GState{seen, todo, cs, rs, ps, ys}) == Gll.descPick(Gll.descIn(d, seen), d, Gll.GState{seen, todo, cs, rs, ps, ys}) : Gll.GState}
-      %Equal.sym(Bool, Gll.descIn(d, seen), True{}, e1) : {Gll.GState{seen, todo, cs, rs, ps, ys} == Gll.descPick(_, d, Gll.GState{seen, todo, cs, rs, ps, ys}) : Gll.GState}
-      {==}
-    case True{} False{}:
+def commute2(b1: Bool, +d: Gll.Desc, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
+  +e1: {Gll.descIn(d, seen) == b1 : Bool})
+  -> {Gll.withStep(y, Gll.descPick(b1, d, Gll.GState{seen, todo, cs, rs, ps, ys})) == Gll.descPick(Gll.descIn(d, seen), d, Gll.GState{seen, todo, cs, rs, ps, y <> ys}) : Gll.GState}:
+  match b1:
+    case True{}:
       +t = {Gll.GState{seen, todo, cs, rs, ps, y <> ys} : Gll.GState}
-      %Equal.sym(Bool, Core.member(y, ys), False{}, e2) : {Gll.stepPick(_, y, Gll.GState{seen, todo, cs, rs, ps, ys}) == Gll.descPick(Gll.descIn(d, seen), d, t) : Gll.GState}
       %Equal.sym(Bool, Gll.descIn(d, seen), True{}, e1) : {t == Gll.descPick(_, d, t) : Gll.GState}
       {==}
-    case False{} True{}:
-      +t = {Gll.GState{d <> seen, d <> todo, cs, rs, ps, ys} : Gll.GState}
-      %Equal.sym(Bool, Core.member(y, ys), True{}, e2) : {Gll.stepPick(_, y, t) == Gll.descPick(Gll.descIn(d, seen), d, Gll.GState{seen, todo, cs, rs, ps, ys}) : Gll.GState}
-      %Equal.sym(Bool, Gll.descIn(d, seen), False{}, e1) : {t == Gll.descPick(_, d, Gll.GState{seen, todo, cs, rs, ps, ys}) : Gll.GState}
-      {==}
-    case False{} False{}:
-      +t = {Gll.GState{d <> seen, d <> todo, cs, rs, ps, ys} : Gll.GState}
+    case False{}:
       +u = {Gll.GState{seen, todo, cs, rs, ps, y <> ys} : Gll.GState}
-      %Equal.sym(Bool, Core.member(y, ys), False{}, e2) : {Gll.stepPick(_, y, t) == Gll.descPick(Gll.descIn(d, seen), d, u) : Gll.GState}
       %Equal.sym(Bool, Gll.descIn(d, seen), False{}, e1) : {Gll.GState{d <> seen, d <> todo, cs, rs, ps, y <> ys} == Gll.descPick(_, d, u) : Gll.GState}
       {==}
 
@@ -313,20 +297,12 @@ law commute:
 def commute(d, y, s):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      commute2(Gll.descIn(d, seen), Core.member(y, ys), d, y, seen, todo, cs, rs, ps, ys, {==}, {==})
-
-def step_in_pick(b: Bool, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>,
-  +e: {Core.member(y, ys) == b : Bool}) -> {Core.member(y, Check.stepsOf(Gll.stepPick(b, y, Gll.GState{seen, todo, cs, rs, ps, ys}))) == True{} : Bool}:
-  match b:
-    case True{}:
-      e
-    case False{}:
-      Lemma.or_true_left_intro(Core.bsrEq(y, y), Core.member(y, ys), C.bsr_eq_refl(y))
+      commute2(Gll.descIn(d, seen), d, y, seen, todo, cs, rs, ps, ys, {==})
 
 def step_in_with(+y: Core.Bsr, s: Gll.GState) -> {Core.member(y, Check.stepsOf(Gll.withStep(y, s))) == True{} : Bool}:
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      step_in_pick(Core.member(y, ys), y, seen, todo, cs, rs, ps, ys, {==})
+      Lemma.or_true_left_intro(Core.bsrEq(y, y), Core.member(y, ys), C.bsr_eq_refl(y))
 
 def done_self(+q: Nat, +ks: Nat, +d: Nat, +e: Nat, +mid: Nat) -> {Run.doneBy(q, ks, d, e, Core.Bsr{q, d, ks, mid, e}) == True{} : Bool}:
   Lemma.and_true_intro(Nat.is_eq(q, q), Bool.and(Nat.is_eq(ks, ks), Bool.and(Nat.is_eq(d, d), Nat.is_eq(e, e))), Lemma.nat_eq_refl(q),

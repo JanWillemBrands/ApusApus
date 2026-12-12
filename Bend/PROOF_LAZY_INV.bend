@@ -968,14 +968,6 @@ def occ_head(os: +List<Lg.OpenI>, +q: Nat, +k: Nat, +i: Nat, +nid: Nat, +pred: G
         case (+a1, (+a2, (+a3, rest))):
           (not_of_false(Gll.keyIn(Gll.CKey{x, st}, Check.clustersOf(s)), a3), {(a1, (a2, (a3, rest))) : OccT(Lg.OpenI{x, st, Gll.Edge{cq, cd, ck}, id} <> r, q, k, i, nid, pred, g, input, s, lg, lgF)})
 
-def step_cs_pick(known: Bool, +y: Core.Bsr, +seen: +List<Gll.Desc>, +todo: +List<Gll.Desc>, +cs: +List<Gll.CKey>, +rs: +List<Gll.Ret>, +ps: +List<Gll.Pop>, +ys: +List<Core.Bsr>)
-  -> {Check.clustersOf(Gll.stepPick(known, y, Gll.GState{seen, todo, cs, rs, ps, ys})) == cs : +List<Gll.CKey>}:
-  match known:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
 law step_cs:
   for +y: Core.Bsr
   for s: Gll.GState
@@ -984,7 +976,7 @@ law step_cs:
 def step_cs(y, s):
   match s:
     case Gll.GState{+seen, +todo, +cs, +rs, +ps, +ys}:
-      step_cs_pick(Core.member(y, ys), y, seen, todo, cs, rs, ps, ys)
+      {==}
 
 def SInvParts(+g: +List<Core.Production>, +input: +List<Nat>, +s: Gll.GState) -> Type:
   {LR.retKeysIn(Check.returnsOf(s), Check.clustersOf(s)) == True{} : Bool} & St.SInv(g, input, s)

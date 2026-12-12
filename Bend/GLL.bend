@@ -173,17 +173,11 @@ def withDesc(+d: Desc, s: GState) -> GState:
     case GState{+seen, todo, cs, rs, ps, ys}:
       descPick(descIn(d, seen), d, GState{seen, todo, cs, rs, ps, ys})
 
-def stepPick(known: Bool, +y: Core.Bsr, s: GState) -> GState:
-  match known s:
-    case True{} _:
-      s
-    case False{} GState{seen, todo, cs, rs, ps, ys}:
-      GState{seen, todo, cs, rs, ps, y <> ys}
-
+# A step is written without looking for it: no step is written twice (PROOF_ONCE.bend).
 def withStep(+y: Core.Bsr, s: GState) -> GState:
   match s:
-    case GState{seen, todo, cs, rs, ps, +ys}:
-      stepPick(Core.member(y, ys), y, GState{seen, todo, cs, rs, ps, ys})
+    case GState{seen, todo, cs, rs, ps, ys}:
+      GState{seen, todo, cs, rs, ps, y <> ys}
 
 def withDescs(ds: +List<Desc>, s: GState) -> GState:
   match ds:
@@ -290,6 +284,13 @@ def step(d: Desc, +pred: Pred, +grammar: +List<Core.Production>, +input: +List<N
 type GRun is Data:
   GDone{state: GState}
   OutOfFuel{state: GState}
+
+def stateOf(r: GRun) -> GState:
+  match r:
+    case GDone{s}:
+      s
+    case OutOfFuel{s}:
+      s
 
 def run(fuel: Nat, +pred: Pred, +grammar: +List<Core.Production>, +input: +List<Nat>, s: GState) -> GRun:
   match fuel s:

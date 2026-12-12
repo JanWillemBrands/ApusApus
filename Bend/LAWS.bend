@@ -151,6 +151,19 @@ law no_self_rival:
   for full: Rule.FullAt(grammar, ch, List.length(&2, Nat, Core.leaves(ch)), Gll.lhsOf(grammar, m))
   Empty
 
+# ======== THE WORK ========
+
+# THE ENGINE WRITES EVERY STEP ONCE. GLL.bend adds a step without looking for it, and no run,
+# with any predictor and any fuel, writes a step twice: each step is written while its
+# source descriptor is processed, or once per new pop and return edge (PROOF_ONCE.bend).
+law gll_writes_once:
+  for +fuel: Nat
+  for +pred: Gll.Pred
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  {Core.once(Check.stepsOf(Gll.stateOf(Gll.parseWith(fuel, pred, grammar, start, input)))) == True{} : Bool}
+
 # ======== THE TWIN ANSWERS ========
 
 # THE CHECKED PARSER ALWAYS ANSWERS. With fuel 1 + the size of the descriptor universe, the
@@ -614,4 +627,18 @@ law need_every_parse_step:
   for +steps: +List<Core.Bsr>
   for +set: +List<Core.Bsr>
   for +got: {Nd.checkByTables(fuel, grammar, start, input, steps) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
+  Core.EveryParseStep(grammar, start, input, set)
+
+# TWO TOKENS OF LOOKAHEAD, AS APUSAPUS PREDICTS. The same with the LL(2) predictor of
+# TABLES2.bend: a production is started only when the next two tokens can begin it, and a caller
+# is resumed only when the two tokens after the callee can continue it. With closed LL(1) and
+# LL(2) tables, a set of steps that passes it misses no step of a parse tree.
+law need2_every_parse_step:
+  for fuel: Nat
+  for +grammar: +List<Core.Production>
+  for +start: Nat
+  for +input: +List<Nat>
+  for +steps: +List<Core.Bsr>
+  for +set: +List<Core.Bsr>
+  for +got: {Nd.checkByTables2(fuel, grammar, start, input, steps) == Some{set} : Maybe<&2, +List<Core.Bsr>>}
   Core.EveryParseStep(grammar, start, input, set)

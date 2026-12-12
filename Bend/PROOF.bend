@@ -12,6 +12,7 @@ import ./PROOF_FACTOR.bend as ProofFactor
 import ./PROOF_GROUP.bend as ProofGroup
 import ./PROOF_LOOP.bend as ProofLoop
 import ./PROOF_NEED.bend as ProofNeed
+import ./PROOF_NEED2.bend as ProofNeed2
 import ./PROOF_FOUND.bend as ProofFound
 import ./PROOF_GLL.bend as ProofGll
 import ./PROOF_GROUND.bend as ProofGround
@@ -38,6 +39,7 @@ import ./PROOF_RIVAL_GROW.bend as ProofRivalGrow
 import ./PROOF_RIVAL_SOUND.bend as ProofRivalSound
 import ./PROOF_RULE.bend as ProofRule
 import ./PROOF_RUN.bend as ProofRun
+import ./PROOF_ONCE.bend as ProofOnce
 import ./PROOF_SPELL.bend as ProofSpell
 import ./PROOF_STATE.bend as ProofState
 import ./PROOF_SUPPORT.bend as ProofSupport
@@ -66,6 +68,8 @@ import ./PROOF_WSOUND.bend as ProofWsound
 #     PROOF_EXTENT   the chosen set is exact, and @longest, @shortest (phase 3) keep exactly the
 #                    selected trees: extent_exact
 #     PROOF_RULE     on a grammar without a preference cycle no rival comes back: no_self_rival
+#   The work
+#     PROOF_ONCE     the engine writes every step once, without looking for it: gll_writes_once
 #   The twin answers (with fuel 1 + twice the size of the descriptor universe)
 #     PROOF_RUN      the engine finishes and the checked parser answers: checked_always_answers
 #     PROOF_ANSWER   the pruned, exact and predicting parsers answer: exact_parser_answers,
@@ -93,6 +97,8 @@ import ./PROOF_WSOUND.bend as ProofWsound
 #   Seeding by need
 #     PROOF_NEED     a set of steps passing the check by need misses no step of any parse tree:
 #                    need_every_parse_step
+#     PROOF_NEED2    the same with two tokens of lookahead (TABLES2.bend), as ApusApus predicts:
+#                    need2_every_parse_step
 #   Covers
 #     PROOF_COVER    covers compose and carry every parse step back, also from the lazy
 #                    parser: covers_chain, cover_every_parse_step, lazy_cover_every_parse_step
@@ -128,6 +134,9 @@ def Laws.extent_exact(fuel, grammar, gmarks, rmarks, emarks, start, input, set3,
 
 def Laws.no_self_rival(grammar, marks, q, m, ch, real, o, wf, fit, full):
   ProofRule.no_self_rival(grammar, marks, q, m, ch, real, o, wf, fit, full)
+
+def Laws.gll_writes_once(fuel, pred, grammar, start, input):
+  ProofOnce.gll_writes_once(fuel, pred, grammar, start, input)
 
 def Laws.checked_always_answers(pred, grammar, start, input):
   ProofRun.checked_always_answers(pred, grammar, start, input)
@@ -227,3 +236,6 @@ def Laws.loop_covers(g, start, x, pb, pr, l, dead, ok):
 
 def Laws.need_every_parse_step(fuel, grammar, start, input, steps, set, got):
   ProofNeed.need_every_parse_step(fuel, grammar, start, input, steps, set, got)
+
+def Laws.need2_every_parse_step(fuel, grammar, start, input, steps, set, got):
+  ProofNeed2.need2_every_parse_step(fuel, grammar, start, input, steps, set, got)

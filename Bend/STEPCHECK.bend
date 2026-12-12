@@ -5,6 +5,7 @@ import ./SETS.bend as Sets
 import ./GLL.bend as Gll
 import ./CHECK.bend as Check
 import ./TABLES.bend as T
+import ./TABLES2.bend as T2
 import ./PREDICT.bend as Pr
 import ./EBNF.bend as E
 import ./NEED.bend as N
@@ -107,7 +108,7 @@ def popAsks(pops: +List<Gll.Pop>, +npred: N.NPred, +grammar: +List<Core.Producti
     case Nil{} _ _:
       []
     case Con{Gll.Pop{+k2, +j}, rest} Gll.CKey{+x, +kc} Gll.Edge{+q, +d, +k}:
-      List.append(&2, Core.Bsr, lackIf(Bool.and(Gll.keyEq(Gll.CKey{x, kc}, k2), Bool.and(Gll.needHolds(Gll.needAt(grammar, q, d), kc, j), N.contAdmits(npred, q, 1n+d, Core.tokAt(input, j)))), Core.Bsr{q, 1n+d, k, kc, j}, s),
+      List.append(&2, Core.Bsr, lackIf(Bool.and(Gll.keyEq(Gll.CKey{x, kc}, k2), Bool.and(Gll.needHolds(Gll.needAt(grammar, q, d), kc, j), N.contAdmits(npred, q, 1n+d, T2.laAt(input, j)))), Core.Bsr{q, 1n+d, k, kc, j}, s),
         popAsks(rest, npred, grammar, input, Gll.CKey{x, kc}, Gll.Edge{q, d, k}, s))
 
 def retAsks(rs: +List<Gll.Ret>, +npred: N.NPred, +grammar: +List<Core.Production>, +input: +List<Nat>, +pops: +List<Gll.Pop>, +s: Gll.GState) -> +List<Core.Bsr>:
@@ -222,10 +223,13 @@ def checkTr(ok: Bool, +tr: E.Translation, +start: Nat, +input: +List<Nat>, +swif
       +nulls = {Sets.growNulls(F, g, []) : +List<Nat>}
       +firsts = {T.growFirsts(F, g, nulls, []) : +List<T.FirstFact>}
       +follows = {T.growFollows(F, g, firsts, nulls, [T.FollowFact{start, None{}}]) : +List<T.FollowFact>}
-      +np = {N.byNeedOf(g, firsts, follows, nulls) : N.NPred}
+      +ones = {T2.growOnes(F, g, nulls, []) : +List<T.FirstFact>}
+      +pairs = {T2.growPairs(F, g, ones, firsts, nulls, []) : +List<T2.PairFact>}
+      +follow2 = {T2.growFollow2(F, g, pairs, ones, firsts, follows, nulls, [T2.PairFact{start, T2.TokPair{None{}, None{}}}]) : +List<T2.PairFact>}
+      +np = {N.byNeed2Of(g, pairs, ones, firsts, follows, follow2, nulls) : N.NPred}
       +steps = {complete(F, F, np, g, origins, start, input, fromSwift(origins, swift)) : +List<Core.Bsr>}
       +view = {N.viewBy(F, np, g, start, input, steps) : Gll.GState}
-      verdict(N.checkByTables(F, g, start, input, steps), List.length(&2, Spec.Bsr, swift), origins, lacking(np, g, input, view))
+      verdict(N.checkByTables2(F, g, start, input, steps), List.length(&2, Spec.Bsr, swift), origins, lacking(np, g, input, view))
 
 def okOf(t: E.Translation) -> Bool:
   match t:
