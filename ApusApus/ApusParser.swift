@@ -169,7 +169,8 @@ class ApusParser {
         let preferenceCycles = grammar.diagnosePreferenceCycles()
         if !preferenceCycles.isEmpty { throw ApusParserError.preferenceCycle(findings: preferenceCycles) }
         try grammar.populatePrediction()
-        
+        grammar.populateLL2()
+
         return grammar
     }
     

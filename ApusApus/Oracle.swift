@@ -453,7 +453,6 @@ class Oracle {
 /// (counters, one forward pass); reachability from the root follows required keys down. A yield
 /// that is both is on a complete reading, so the two passes leave exactly the parse's yields.
 private final class YieldGraph {
-    private struct Key: Hashable { let node: Int; let i, j: CharPosition }
     private let parser: MessageParser
     private let input: String
 
@@ -472,16 +471,24 @@ private final class YieldGraph {
     private var ySpan: [BinarySpan] = []
     private var yKey: [Int] = []
     private var yPrefix: [Int] = []                // a key, or `free`, or `never`
-    private var yContent: [[Int]] = []             // some key of these, unless `yFree`
+    // Some key of these, unless `yFree`, flat: yield y's are `contentList[contentStart[y] ..<
+    // contentStart[y + 1]]` (an array per yield was a heap allocation per yield).
+    private var contentStart: [Int32] = []
+    private var contentList: [Int32] = []
     private var yFree: [Bool] = []
     private var excluded: [Bool] = []
     private var alive: [Bool] = []
     private var reached: [Bool] = []
     private var yieldsOfNode: [[Int]]
 
-    // Keys.
-    private var keyIndex: [Key: Int] = [:]
-    private var members: [[Int]] = []
+    // Keys, as a chart: the yields are numbered by (j, node, i, k), so a key's yields are the
+    // contiguous ids `keyStart[k] ..< keyStart[k + 1]`, and the keys ending at position j are the
+    // contiguous ids `jKeyStart[j] ..< jKeyStart[j + 1]`, ordered by (node, i). Finding a key scans
+    // the keys ending at its j (18 on average, measured 2026-12-08), instead of hashing.
+    private var keyNode: [Int32] = []
+    private var keyI: [Int32] = []
+    private var keyStart: [Int32] = []
+    private var jKeyStart: [Int32] = []
     // The yields needing each key, as `2·yield` (+1 when the key is their content), flat (CSR):
     // key k's uses are `userList[userStart[k] ..< userStart[k + 1]]`. One contiguous list rather
     // than an array per key: there are about as many keys as yields (10 M on a large file), and a
@@ -541,48 +548,104 @@ private final class YieldGraph {
             if let loop = node.seq?.seq, loop.number < count { roundOf[loop.number] = node.number }
         }
 
-        // Yields and their keys.
-        for node in nodes where !parser.yields[node.number].isEmpty {
+        // Yields and their keys: every yield once, counting-sorted by its end j, then sorted by
+        // (node, i, k) within each j. Yield ids are positions in that order.
+        var positions = 2
+        for node in nodes { for y in parser.yields[node.number] { positions = max(positions, y.j + 2) } }
+        var atJ = [Int32](repeating: 0, count: positions + 1)
+        var total = 0
+        for node in nodes {
+            for y in parser.yields[node.number] { atJ[y.j + 1] += 1 }
+            total += parser.yields[node.number].count
+        }
+        for p in 0..<positions { atJ[p + 1] += atJ[p] }
+        struct Entry { var node: Int32; var i: Int32; var k: Int32; var j: Int32 }
+        var entries = [Entry](repeating: Entry(node: 0, i: 0, k: 0, j: 0), count: total)
+        var cursor = atJ
+        for node in nodes {
             for y in parser.yields[node.number] {
-                let id = yNode.count
-                yNode.append(node.number)
-                ySpan.append(y)
-                let k = key(node.number, y.i, y.j, create: true)
-                yKey.append(k)
-                members[k].append(id)
-                yieldsOfNode[node.number].append(id)
+                entries[Int(cursor[y.j])] = Entry(node: Int32(node.number), i: Int32(y.i), k: Int32(y.k), j: Int32(y.j))
+                cursor[y.j] += 1
             }
         }
+        for p in 0..<positions where atJ[p + 1] - atJ[p] > 1 {
+            entries[Int(atJ[p])..<Int(atJ[p + 1])].sort {
+                ($0.node, $0.i, $0.k) < ($1.node, $1.i, $1.k)
+            }
+        }
+        yNode.reserveCapacity(total)
+        ySpan.reserveCapacity(total)
+        yKey.reserveCapacity(total)
+        var keysAtJ = [Int32](repeating: 0, count: positions + 1)
+        for (id, e) in entries.enumerated() {
+            yNode.append(Int(e.node))
+            ySpan.append(BinarySpan(i: Int(e.i), k: Int(e.k), j: Int(e.j)))
+            yieldsOfNode[Int(e.node)].append(id)
+            if id == 0 || e.node != entries[id - 1].node || e.i != entries[id - 1].i || e.j != entries[id - 1].j {
+                keysOfNode[Int(e.node)].append(keyNode.count)
+                keyNode.append(e.node)
+                keyI.append(e.i)
+                keyStart.append(Int32(id))
+                keysAtJ[Int(e.j) + 1] += 1
+            }
+            yKey.append(keyNode.count - 1)
+        }
+        keyStart.append(Int32(total))
+        for p in 0..<positions { keysAtJ[p + 1] += keysAtJ[p] }
+        jKeyStart = keysAtJ
+
+        // A completion's content is a key of one of its definition's last symbols over its own
+        // span: found by scanning the keys ending at j for the last symbols of that definition,
+        // rather than one lookup per alternative (most of which fail).
+        var lastOwner = [Int32](repeating: -1, count: count)
+        var lastsShared = false
+        for def in lastsOf.indices {
+            for last in lastsOf[def] {
+                if lastOwner[last] >= 0 && Int(lastOwner[last]) != def { lastsShared = true }
+                lastOwner[last] = Int32(def)
+            }
+        }
+
         // Their requirements.
         var useKey: [Int32] = [], useValue: [Int32] = []
         useKey.reserveCapacity(2 * yNode.count)
         useValue.reserveCapacity(2 * yNode.count)
+        contentStart.reserveCapacity(yNode.count + 1)
+        contentList.reserveCapacity(yNode.count)
         for id in yNode.indices {
             let num = yNode[id], y = ySpan[id], node = nodeOf[num]!
             var prefix = YieldGraph.free
-            var content: [Int] = []
+            let contentFrom = contentList.count
             var isFree = true
             func need(_ node: Int, _ i: CharPosition, _ j: CharPosition) {
                 isFree = false
-                let k = key(node, i, j, create: false)
-                if k >= 0 { content.append(k) }
+                let k = key(node, i, j)
+                if k >= 0 { contentList.append(Int32(k)) }
             }
             // The alternatives' last symbols; an empty alternative's ε counts too, so that
             // reachability reaches it, but over an empty span the content needs nothing.
             func lasts(of def: Int, _ i: CharPosition, _ j: CharPosition) {
                 isFree = i == j && emptyAlt[def]
-                for last in lastsOf[def] {
-                    let k = key(last, i, j, create: false)
-                    if k >= 0 { content.append(k) }
+                if lastsShared {
+                    for last in lastsOf[def] {
+                        let k = key(last, i, j)
+                        if k >= 0 { contentList.append(Int32(k)) }
+                    }
+                    return
+                }
+                guard j + 1 < jKeyStart.count else { return }
+                for k in Int(jKeyStart[j])..<Int(jKeyStart[j + 1])
+                where keyI[k] == Int32(i) && lastOwner[Int(keyNode[k])] == Int32(def) {
+                    contentList.append(Int32(k))
                 }
             }
             if !node.isLHS, posOf[num] >= 0 {
                 let m = posOf[num]
                 if m > 0 {
-                    prefix = key(body[altOf[num]][m - 1], y.i, y.k, create: false)
+                    prefix = key(body[altOf[num]][m - 1], y.i, y.k)
                     if prefix < 0 { prefix = YieldGraph.never }
                 } else if isRound[num], y.k != y.i {
-                    prefix = key(num, y.i, y.k, create: false)
+                    prefix = key(num, y.i, y.k)
                     if prefix < 0 { prefix = YieldGraph.never }
                 }
             }
@@ -609,15 +672,17 @@ private final class YieldGraph {
                 break                          // tokens, gates, ε: nothing below
             }
             yPrefix.append(prefix)
-            yContent.append(content)
+            contentStart.append(Int32(contentFrom))
             yFree.append(isFree)
             if prefix >= 0 { useKey.append(Int32(prefix)); useValue.append(Int32(2 * id)) }
-            for k in content { useKey.append(Int32(k)); useValue.append(Int32(2 * id + 1)) }
+            for c in contentFrom..<contentList.count { useKey.append(contentList[c]); useValue.append(Int32(2 * id + 1)) }
         }
+        contentStart.append(Int32(contentList.count))
+        let keyCount = keyNode.count
         // Counting sort of the uses by key (stable: each key keeps its uses in creation order).
-        var start = [Int32](repeating: 0, count: members.count + 1)
+        var start = [Int32](repeating: 0, count: keyCount + 1)
         for k in useKey { start[Int(k) + 1] += 1 }
-        for k in members.indices { start[k + 1] += start[k] }
+        for k in 0..<keyCount { start[k + 1] += start[k] }
         var next = start
         var list = [Int32](repeating: 0, count: useKey.count)
         for (k, use) in zip(useKey, useValue) {
@@ -629,19 +694,25 @@ private final class YieldGraph {
         excluded = Array(repeating: false, count: yNode.count)
         alive = Array(repeating: true, count: yNode.count)
         reached = Array(repeating: true, count: yNode.count)
-        liveMembers = members.map(\.count)
+        liveMembers = (0..<keyCount).map { Int(keyStart[$0 + 1] - keyStart[$0]) }
     }
 
-    private func key(_ node: Int, _ i: CharPosition, _ j: CharPosition, create: Bool) -> Int {
-        let k = Key(node: node, i: i, j: j)
-        if let id = keyIndex[k] { return id }
-        guard create else { return -1 }
-        let id = members.count
-        keyIndex[k] = id
-        members.append([])
-        keysOfNode[node].append(id)
-        return id
+    /// The key (node, i, j), or −1: a scan of the keys ending at j, which are ordered by (node, i).
+    private func key(_ node: Int, _ i: CharPosition, _ j: CharPosition) -> Int {
+        guard j >= 0, j + 1 < jKeyStart.count else { return -1 }
+        let n = Int32(node), start = Int32(i)
+        for k in Int(jKeyStart[j])..<Int(jKeyStart[j + 1]) {
+            if keyNode[k] < n || (keyNode[k] == n && keyI[k] < start) { continue }
+            return keyNode[k] == n && keyI[k] == start ? k : -1
+        }
+        return -1
     }
+
+    /// The yields of key k.
+    private func membersOf(_ k: Int) -> Range<Int> { Int(keyStart[k])..<Int(keyStart[k + 1]) }
+
+    /// The content keys of yield id.
+    private func contentOf(_ id: Int) -> Range<Int> { Int(contentStart[id])..<Int(contentStart[id + 1]) }
 
     /// Takes out the yields a rule removed from `parser.yields` on these nodes.
     func exclude(missingFrom nodes: Set<Int>) {
@@ -663,10 +734,10 @@ private final class YieldGraph {
     /// ≈ 3 s per call; together with skipping the repeated call in `disambiguate`, 53.6 s → 37 s for
     /// the whole probe.
     func support() {
-        let excluded = excluded, yPrefix = yPrefix, yFree = yFree, yContent = yContent
+        let excluded = excluded, yPrefix = yPrefix, yFree = yFree, contentStart = contentStart
         let yKey = yKey, userStart = userStart, userList = userList
         var alive = [Bool](repeating: false, count: yNode.count)
-        var liveMembers = [Int](repeating: 0, count: members.count)
+        var liveMembers = [Int](repeating: 0, count: keyNode.count)
         defer {
             self.alive = alive
             self.liveMembers = liveMembers
@@ -680,7 +751,7 @@ private final class YieldGraph {
         var state = [UInt8](repeating: 0, count: yNode.count)
         var ready: [Int] = []
         for id in yNode.indices where !excluded[id] {
-            if yPrefix[id] == YieldGraph.never || (!yFree[id] && yContent[id].isEmpty) { continue }
+            if yPrefix[id] == YieldGraph.never || (!yFree[id] && contentStart[id] == contentStart[id + 1]) { continue }
             let waiting: UInt8 = (yPrefix[id] >= 0 ? 1 : 0) + (yFree[id] ? 0 : 1)
             state[id] = waiting | (yFree[id] ? contentNeedsNothing : 0)
             if waiting == 0 { ready.append(id) }
@@ -709,19 +780,19 @@ private final class YieldGraph {
     /// Reachability from the root's accepted readings, through the keys the standing yields need.
     func reach(from root: GrammarNode, origin: CharPosition, ends: Set<CharPosition>) {
         reached = Array(repeating: false, count: yNode.count)
-        var keyReached = [Bool](repeating: false, count: members.count)
+        var keyReached = [Bool](repeating: false, count: keyNode.count)
         var stack: [Int] = []
         func push(_ k: Int) {
             guard k >= 0, !keyReached[k], liveMembers[k] > 0 else { return }
             keyReached[k] = true
             stack.append(k)
         }
-        for end in ends { push(key(root.number, origin, end, create: false)) }
+        for end in ends { push(key(root.number, origin, end)) }
         while let k = stack.popLast() {
-            for id in members[k] where alive[id] {
+            for id in membersOf(k) where alive[id] {
                 reached[id] = true
                 push(yPrefix[id])
-                for c in yContent[id] { push(c) }
+                for c in contentOf(id) { push(Int(contentList[c])) }
             }
         }
     }
@@ -764,7 +835,7 @@ private final class YieldGraph {
         func lengthsAt(_ k: Int) -> Set<Int> {
             if let known = lengths[k] { return known }
             var result = Set<Int>()
-            for id in members[k] where reached[id] {
+            for id in membersOf(k) where reached[id] {
                 if posOf[yNode[id]] == at { result.insert(length(id)) }
                 else if yPrefix[id] >= 0 { result.formUnion(lengthsAt(yPrefix[id])) }
             }
@@ -775,7 +846,7 @@ private final class YieldGraph {
         var visited = Set<[Int]>()
         func keep(_ k: Int, _ target: Int) {
             guard visited.insert([k, target]).inserted else { return }
-            for id in members[k] where reached[id] {
+            for id in membersOf(k) where reached[id] {
                 if posOf[yNode[id]] == at {
                     if length(id) == target { best.insert(id) }
                 } else if yPrefix[id] >= 0, lengthsAt(yPrefix[id]).contains(target) {

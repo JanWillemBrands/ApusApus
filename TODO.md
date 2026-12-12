@@ -70,5 +70,3 @@
 
 100. add a .gitignore file
 
-101. investigate why the Oracle takes so much time.
-102. check if introducing 'Need' in ApusApus would make it simpler and faster

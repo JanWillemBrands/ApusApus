@@ -139,6 +139,12 @@ final class GrammarNode {
     /// The terminals of FIRST whose leading trivia this slot suppresses when predicting (rare):
     /// they are lexed per terminal, with suppression (`Grammar.populatePrediction`).
     var firstSlow:  TerminalSet = []
+    /// On an alternate of a decision whose one-token sets overlap, its
+    /// strong LL(2) set (`Grammar.populateLL2`); nil where no second token is asked.
+    var ll2: LL2Set?
+    /// On a `[ ]`, `{ }` or `< >` occurrence, the strong LL(2) set of going on after it
+    /// (skipping it, or leaving the loop), against entering it.
+    var ll2Skip: LL2Set?
     /// A parse predicate's target, or something that can end one: a probe of it may be followed by
     /// any token, so `viable` lets a nullable alternate through whatever comes next
     /// (`Grammar.prepareParsePredicates`). FOLLOW itself is left alone; LL(1) diagnostics read it.

@@ -569,3 +569,181 @@ extension Grammar {
         }
     }
 }
+
+// MARK: - LL(2) prediction (LazyCNP.md, section 9)
+//
+// Where one token of prediction lets several alternates of a decision through, a second token can
+// rule some out. Strong LL(2), from the FIRST and FOLLOW sets: per alternate, for each first token
+// t₁, the tokens that can come right after it; where the alternate can end, FOLLOW of its owner with
+// any second token. Computed for decisions whose one-token sets overlap, and for every `[ ]`, `{ }`
+// and `< >` (going on after it, against entering it). Gates, exclusions and predicates are left
+// out, so the sets only ever say too much: an alternate is ruled out only when no reading of it can
+// begin with the two tokens. A probe target, or anything that can end one, may be followed by
+// anything, so after its last token every second token is allowed.
+
+/// One alternate's strong LL(2) set: `next[t₁]` the possible second tokens after t₁; `any` the first
+/// tokens after which any second token may come; `all` when anything at all may come.
+struct LL2Set: Equatable {
+    var next: [Int: TerminalSet] = [:]
+    var any = TerminalSet()
+    var all = false
+
+    mutating func formUnion(_ other: LL2Set) {
+        all = all || other.all
+        any.formUnion(other.any)
+        for (t, s) in other.next { next[t, default: []].formUnion(s) }
+    }
+}
+
+extension Grammar {
+
+    func populateLL2() {
+
+        // The decisions: the alternate chains of definitions and brackets.
+        var chains: [(owner: GrammarNode, first: GrammarNode)] = []
+        var skips: [GrammarNode] = []           // `[ ]`, `{ }`, `< >` occurrences: going on after them
+        var seen = Set<ObjectIdentifier>()
+        func visitWritten(_ node: GrammarNode) {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { return }
+            if (node.isLHS || node.kind.isBracket), let a = node.alt { chains.append((node, a)) }
+            if node.kind == .OPT || node.kind.isClosure, node.seq != nil { skips.append(node) }
+            walkChildren(node, visitWritten)
+        }
+        for node in allProductions { visitWritten(node) }
+
+        // A chain needs LL(2) when two of its alternates' one-token sets overlap.
+        func predicted(_ a: GrammarNode, _ owner: GrammarNode) -> TerminalSet {
+            a.first.hasEpsilon ? a.first.terminals.union(owner.follow.terminals) : a.first.terminals
+        }
+        var wanted: [GrammarNode] = []
+        for (owner, first) in chains {
+            var alternates: [GrammarNode] = []
+            var a: GrammarNode? = first
+            while let b = a { alternates.append(b); a = b.alt }
+            guard alternates.count > 1 else { continue }
+            var seenTokens = TerminalSet(), overlap = false
+            for b in alternates {
+                let p = predicted(b, owner)
+                if !seenTokens.intersection(p).isEmpty || (b.first.hasEpsilon && owner.followedByAnything) { overlap = true }
+                seenTokens.formUnion(p)
+            }
+            if overlap { wanted += alternates }
+        }
+
+        func nullable(_ c: GrammarNode) -> Bool {
+            switch c.kind {
+            case .OPT, .KLN: return true
+            case .DO, .POS:
+                var a = c.alt
+                while let b = a { if b.first.hasEpsilon { return true }; a = b.alt }
+                return false
+            default: return c.first.hasEpsilon
+            }
+        }
+        // The first token of an alternate is reached through its leading calls, and each of those
+        // calls goes on at a known continuation; so the token after it is known in that context, and
+        // FOLLOW is needed only where the decision's own alternate ends. A context is what can come
+        // after the current chain: a set of tokens, or nil for anything (a probe target's end).
+        var contextIDs: [TerminalSet: Int] = [:]
+        func contextID(_ c: TerminalSet?) -> Int {
+            guard let c else { return 0 }
+            if let id = contextIDs[c] { return id }
+            let id = contextIDs.count + 1
+            contextIDs[c] = id
+            return id
+        }
+        // What can come first from node `m` on, in `context`; nil for anything.
+        func firstFrom(_ m: GrammarNode?, _ context: TerminalSet?) -> TerminalSet? {
+            guard let m else { return context }
+            guard m.first.hasEpsilon else { return m.first.terminals }
+            guard let context else { return nil }
+            return m.first.terminals.union(context)
+        }
+
+        // From node `n` to the first token; at the decision's own END (`ends`), the context supplies
+        // the first token and anything may follow it; a call's END belongs to its caller, who goes
+        // on after the call. A least fixpoint: a walk in progress (left recursion) answers what is
+        // known so far.
+        struct WalkKey: Hashable { let node: Int; let ends: Bool; let context: Int }
+        var memo: [WalkKey: LL2Set] = [:]
+        var inProgress = Set<WalkKey>(), donePass = Set<WalkKey>()
+        var changed = false
+        func walk(_ n: GrammarNode?, ends: Bool, context: TerminalSet?) -> LL2Set {
+            guard let n else { return LL2Set() }
+            let key = WalkKey(node: n.number, ends: ends, context: contextID(context))
+            if inProgress.contains(key) || donePass.contains(key) { return memo[key] ?? LL2Set() }
+            inProgress.insert(key)
+            var r = LL2Set()
+            switch n.kind {
+            case .T, .TI, .C:
+                if let next = firstFrom(n.seq, context) { r.next[n.nameID, default: []].formUnion(next) } else { r.any.insert(n.nameID) }
+            case .EOS:
+                r.any.insert(n.nameID)
+            case .B, .EPS, .ALT:
+                r = walk(n.seq, ends: ends, context: context)
+            case .END:
+                // The decision's own alternate ends: the first token comes from what follows its
+                // owner, and anything may follow that. (Following the owner's occurrences for the
+                // second token prunes more, but lets lazy CNP's private paths run further ahead and
+                // its fast-mode gate block more: slower on Swift, LazyCNP.md, section 9.)
+                if ends {
+                    if let context { r.any = context } else { r.all = true }
+                }
+            case .N, .DO, .OPT, .KLN, .POS:
+                if let callee = n.kind == .N ? n.alt : n, n.seq != nil {
+                    // Inside the call, its end is followed by what follows the call here; a loop's
+                    // round may also be followed by another round.
+                    var inner = firstFrom(n.seq, context)
+                    if callee.kind.isClosure, let i = inner { inner = i.union(callee.first.terminals) }
+                    var a = callee.alt
+                    while let b = a { r.formUnion(walk(b.seq, ends: false, context: inner)); a = b.alt }
+                    if nullable(callee) { r.formUnion(walk(n.seq, ends: ends, context: context)) }
+                }
+            }
+            inProgress.remove(key)
+            donePass.insert(key)
+            if r != memo[key] { memo[key] = r; changed = true }
+            return r
+        }
+        // What follows the decision itself: FOLLOW of its owner (and, for a loop, another round);
+        // anything for a probe target or what can end one.
+        func ownerContext(_ owner: GrammarNode) -> TerminalSet? {
+            if owner.followedByAnything { return nil }
+            return owner.kind.isClosure ? owner.follow.terminals.union(owner.first.terminals) : owner.follow.terminals
+        }
+        var wantedOwner: [ObjectIdentifier: GrammarNode] = [:]
+        for (owner, first) in chains {
+            var a: GrammarNode? = first
+            while let b = a { wantedOwner[ObjectIdentifier(b)] = owner; a = b.alt }
+        }
+        // Entering a bracket competes with skipping (or leaving) it even when it has one alternate:
+        // its alternates need a set too.
+        var inWanted = Set(wanted.map(ObjectIdentifier.init))
+        for bracket in skips {
+            var a = bracket.alt
+            while let b = a {
+                if inWanted.insert(ObjectIdentifier(b)).inserted { wanted.append(b); wantedOwner[ObjectIdentifier(b)] = bracket }
+                a = b.alt
+            }
+        }
+        // Going on after a bracket occurrence ends where its alternate ends: in that owner's context.
+        func enclosingContext(_ n: GrammarNode) -> TerminalSet? {
+            var x = n.seq
+            while let node = x, node.kind != .END { x = node.seq }
+            return x?.seq.flatMap(ownerContext) ?? nil
+        }
+        let skipContexts = skips.map(enclosingContext)
+        repeat {
+            changed = false
+            donePass.removeAll(keepingCapacity: true)
+            for a in wanted { _ = walk(a.seq, ends: true, context: ownerContext(wantedOwner[ObjectIdentifier(a)]!)) }
+            for (n, context) in zip(skips, skipContexts) { _ = walk(n.seq, ends: true, context: context) }
+        } while changed
+        for (n, context) in zip(skips, skipContexts) {
+            n.ll2Skip = memo[WalkKey(node: n.seq!.number, ends: true, context: contextID(context))]
+        }
+        for a in wanted {
+            a.ll2 = memo[WalkKey(node: a.seq!.number, ends: true, context: contextID(ownerContext(wantedOwner[ObjectIdentifier(a)]!)))]
+        }
+    }
+}

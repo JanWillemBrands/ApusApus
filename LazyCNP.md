@@ -502,6 +502,267 @@ All four put back together: 3.57 s against the baseline's 3.61 s.
 4. A static `mayRecurseWithoutConsuming` per definition could let most definitions skip the
    open-call scan; independent of the cover, unmeasured.
 
+## 9. Design: what stops the cover on Swift, and how to lift it (2026-12-11)
+
+**The measurement.** `resolutionStatistics()` (Descriptor.swift, `APUS_DECISION_STATS=1`) looks at
+every call where more than one alternate passed `viable` on four Swift files (plain GLL, the grammar
+as written). For each alternate it finds the terminals that can read the first token there, reached
+through leading calls and brackets as inlining would reach them, together with the gates passed,
+the terminal's exclusion, and whether an occurrence on the way carries a probe. A decision is then
+labelled by the hardest pair of alternates to share:
+
+| What stops sharing the first token | Decisions | Main sites | Static LL(2) resolves |
+|---|---|---|---|
+| nothing: the cover shares it today | 56–57% | the postfix and type chains (fan-out) | 56–63% |
+| a probe on a leading occurrence | 26–27% | `functionCallExpression` (`@right( literal, typePrimaryExpression )`), labelled expressions, `trailingClosures`, `infixExpression` | 56–62% |
+| exclusions only | 10–11% | `primaryExpression` (`expressionIdentifier` excludes `await`, `identifierToken` does not) | 85–89% |
+| different terminals, same text | 2–3% | operators, `conditionList` | 7–21% |
+| an alternate that reads nothing (FIRST/FOLLOW) | 4% | `statement` | 41–54% |
+| gates | < 0.5% | | |
+
+This is a first-token analysis: "nothing" means the first token can be shared, not that the split
+disappears. Gates matter after the first token (the `.` gates of a member access), not before.
+
+**Probes (the large one).** A probe (`slotProbes`: the targets of `>?>`/`>!>` on an alternate's
+first slot, of `@right( … )` on a first body symbol, of `@left( … )` on a last one) is an action at
+a slot: when the parser stands there at position i, it calls the target at i with no return edge
+(`MessageParser.probe`). The Oracle reads the target's yields; Bend states the predicates on G and
+the input, so the engine's only duty is that the forest holds the target's steps from every
+position where the written grammar would have probed it. Two properties make probes easy to move:
+
+1. *Probing more is harmless.* An extra probe adds a cluster and its yields, which are dead wood
+   unless the parse uses them (`YieldGraph` removes them); the Oracle's verdicts do not change.
+2. *A leading occurrence starts where its alternate starts.* Inlining only replaces a leading
+   occurrence, recursively, so every probe of an inlined chain belongs to position 0 of the list
+   that results.
+
+So: a list remembers the probes due where it starts, and the node the trie builds for position 0
+of a group carries the union of its lists' probes. The engine already fires `slotProbes` on any
+node it stands on, `DONE` and `FORK` included, in fast mode too. The probe of a call open on the
+current path in fast mode registers the path instead of making a second cluster (section 6,
+lesson 3). The port does this already for left recursion (a `.probes` item before the bases); the
+change generalises it:
+
+- `List` gets `probes: [GrammarNode]`, due where the list starts; the `.probes` item goes.
+- `inline` and `substituteLeft` drop the `first.slotProbes.isEmpty` guard; a list made by inlining
+  inherits the probes of the occurrence it replaced, plus those of the list it came from.
+- `leftRecursion` puts the leading X's probes on the bases' `probes` instead of an item.
+- `trie`/`path`: the node built at position 0 for a group (an entry, a `DONE`, or a loop's `FORK`)
+  gets the union of the group's `probes`.
+
+Over-probing happens only where lists with different probes share their first node: then each
+probe fires for all of them, which the engine does today anyway (every alternate of a fan-out
+decision is started, so its probes fire).
+
+*Bend.* `oracle_with` and `extent_with` already show the Oracle chooses the same trees on a
+factoring's steps carried back. What is new is an obligation on the engine: for every probe
+(target, i) of the written grammar's run, the factored run probes target at i. It follows from
+(2) and the cover map (each factored node at position 0 of a list stands for the leading
+occurrences that list inlined), and could be stated as a law next to `cover_every_parse_step`.
+
+**Exclusions (second, smaller).** An alternate whose ALT has an exclusion (propagated from its
+leading terminal) is pinned: never shared, never inlined. That is a choice for prediction, not
+for correctness, because the terminal node keeps its own exclusion in `tokenMatch`. The general
+fix is alphabet refinement: `identifier ---(E₁)` and `identifier ---(E₂)` share a node that
+excludes E₁ ∩ E₂; each origin gets the shared node's yield only when the token is not in its own
+exclusion, and each branch after the shared node carries the rest of its exclusion as a
+lookbehind on the token just read. Since static LL(2) already resolves 85–89% of these decisions,
+this comes after probes.
+
+**The test** (the port restored, then): (a) the frozen benchmark (`sampleLargeFile.swift`, CPU of
+the parse) and the full suite under five hash seeds, for the port as it was; (b) the same with
+probes inlined; (c) the probe on decisions with factoring on, to see which blockers remain.
+
+**Results (2026-12-11, port restored on branch `lazycnp-port-again`, one machine, median of 3):**
+
+| Engine | CPU | Descriptors | Clusters |
+|---|---|---|---|
+| plain (`APUS_PLAIN=1 APUS_NOFACTOR=1`) | 2.88 s | 1,837,127 | 936,634 |
+| lazy CNP, no cover (`APUS_NOFACTOR=1`) | 2.87 s | 1,217,242 | 676,296 |
+| lazy CNP + cover (the port as it was) | 2.53 s | 785,663 | 480,479 |
+| + probes carried by inlined lists | 2.53 s | 787,196 | 478,687 |
+
+The counts reproduce section 6 exactly. Carrying probes changes nothing: on the grammar as written
+the "probe" decisions are mostly the postfix chain's `@right(…)`, which the left-recursion loop
+already handled (it moved those probes before), so the first-token analysis overstated what was
+left. What remains after the cover (`APUS_SPLIT_DIAG=1`, splits per site) is LL(2)-shaped:
+`primaryExpression` 16,525 (`::`, `(` labels, and the exclusion pin), the labelled-expression group
+`expression | operatorReference` 12,529, `[ argumentLabel ":" ]` 7,942, `codeBlockItemBoundary`
+5,953, `moduleSelector | memberName` 3,464 and three more at 1,507 each, the type chain about
+1,700 each, `typeName`, `labeledStatement`, `statement`. Next: LL(2) prediction at the splits.
+
+**LL(2) at the splits (`APUS_LL2=1`, 2026-12-11).** `Grammar.populateLL2` builds, per alternate of
+a decision whose one-token sets overlap (as written, as factored, FORK branches), and per `[ ]`,
+`{ }`, `< >` occurrence (going on after it), a table: for each first token t₁, the tokens that can
+come next. The first token is reached through leading calls, whose continuations are known, so the
+second token is taken in that context (LL(2) with the context of the alternate's own leading calls);
+FOLLOW of the owner is used only where the decision's own alternate ends, and "anything" only where
+that owner is a probe target or can end one. Gates, exclusions and predicates are left out, so an
+alternate is ruled out only when no reading of it begins with the two tokens. At run time
+(`secondTokenFilter`, `secondTokenChoice`) the filter is asked only when one token let more than one
+choice through, and keeps everything when it would rule out all.
+
+The first version read `followedByAnything` globally (`identifierToken` can end a probe target, so
+every identifier was "followed by anything", also in `moduleSelector` before `::`) and cut 1%. With
+the context of the leading calls:
+
+| Engine | CPU | Descriptors | Clusters |
+|---|---|---|---|
+| plain | 2.90 s | 1,837,127 | 936,634 |
+| plain + LL(2) at alternates | 2.58 s | 1,346,197 | 705,301 |
+| lazy CNP, no cover | 2.86 s | 1,217,243 | 676,297 |
+| lazy CNP, no cover + LL(2) (alternates, skip, exit) | 2.26 s | 627,746 | 349,536 |
+| lazy CNP + cover | 2.56 s | 787,196 | 478,687 |
+| lazy CNP + cover + LL(2) at alternates | 2.29 s | 530,970 | 322,315 |
+| lazy CNP + cover + LL(2) (alternates, skip, exit) | **2.11 s** | **434,145** | **286,812** |
+
+(One machine, median of 3, `SWIFT_DETERMINISTIC_HASHING=1`; skip and exit are only chosen between in
+fast mode, so plain has no row for them.) LL(2) at alternates gives plain and lazy CNP about the
+same 10–14%; the extra fast-mode choices (skip, exit) take lazy CNP + cover to −17% against itself
+and −27% against plain. The full suite passes with LL(2) on (deterministic and a random hash seed)
+and with it off (random seed).
+
+*The `moduleSelector | memberName` sites* (3,464 + 1,507 + 1,001) were a gap: entering a bracket
+competes with skipping it even when the bracket has one alternate, but sets were made only for
+decisions with two or more overlapping alternates, so `moduleSelector?` always "fitted". With sets
+for every skippable bracket's alternates they are gone, as is `[ argumentLabel ":" ]`:
+**2.10 s, 416,202 descriptors, 271,879 clusters**; the suite passes (deterministic and random seed,
+LL(2) on). What remains is of three kinds:
+
+- *exclusions*: `statement → … | "return"`, `statement → … | declaration`, `expression → … | "if"`:
+  the keyword also lexes as an identifier, and the sets leave exclusions out, so LL(2) cannot tell
+  them apart (the alphabet refinement above);
+- *more than two tokens*: `foo(x)` against `foo(a:)` (3,774), `conditionList`;
+- *loops left on the registered path*: `KLN#3365` (2,622); skip and exit are chosen by LL(2) only
+  in fast mode.
+
+*Skip and exit on the GLL path.* The same choice made where the bracket's cluster is registered
+(`enterOptional` beyond fast mode, a registered loop's pop: each caller's exit against another
+round). Plain GLL + LL(2) goes from 2.58 s to **2.33 s** (1,346,197 → 1,156,597 descriptors);
+lazy CNP + cover + LL(2) is unchanged at **2.10 s** (411,458 descriptors), its choices were already
+made in fast mode; lazy CNP without the cover: 2.28 s, 612,368.
+
+`KLN#3365` turned out not to be a registered loop but strong LL(2)'s own limit: it is the loop of
+`labeledExpressionList = labeledExpression { "," labeledExpression }`, whose exit is followed by
+`","? ")"` in a call, and at the decision's own end the sets took FOLLOW of length one with any
+second token. Taking FOLLOW of length two through the owner's occurrences (`APUS_LL2_F2=1`) removes
+the split and prunes more (82,831 alternates against 75,194), but makes lazy CNP slower: 453,004
+descriptors, 2.19 s. Private paths now run further ahead (loop rounds in place: 2,905 against 16),
+and the fast-mode gate blocks more calls of other paths (99,693 against 67,958), which then go
+general. Better prediction can cost lazy CNP more than it saves while the gate is that coarse; the
+option stays off until the gate is revisited (section 8, item 2). Plain GLL gains slightly with it
+(1,137,263 descriptors). The suite passes with LL(2) on (deterministic and random seed) and with
+`APUS_LL2_F2=1`.
+
+*Table sizes* (Swift.apus, `APUS_TABLE_SIZES=1`): 350 symbols, so a full set is 6 words; 29,050
+nodes, of which 12,687 are engine copies made by the cover. LL(1): 40,370 non-empty sets (FIRST,
+FOLLOW, suppressed FIRST, exclusion), 748 KB of bit words. LL(2): 6,167 tables (459 "anything"),
+38,788 first tokens with a second-token set, 6.3 first tokens per table and 56 second tokens per
+first, 1.25 MB of bit words (F2: 117,133 first tokens, 3.8 MB). Load time: the cover 47 ms, the
+LL(2) sets about 160 ms (F2 about 310 ms). Footprint after loading: 23 MB, 46 MB with LL(2), 64 MB
+with F2, most of it likely the construction's memo rather than the tables; after the benchmark
+parse it is lower with LL(2) (288 MB against 443 MB).
+
+*Suite time* (2026-12-12): the full suite's testing phase takes about 58 s against 70 s on
+2026-12-05; summed case time 353 s (LL(2) off) and 333 s (on) against 415 s. `NamePositionTests`
+went from 101 s to 137 s summed, but alone it takes the same on `main` and on this branch (about
+134 s summed, 15 s wall): the change predates the port.
+
+*Not pursued:* alphabet refinement for exclusions. The pattern is not Swift's alone (contextual
+keywords in C#, Kotlin, Python, JavaScript, TypeScript, SQL), but the splits it would remove on the
+benchmark are each under 1,000.
+
+## 10. The cover seen from a parser, not a recognizer (2026-12-12)
+
+**The question.** The duplicates and dead wood found in section 9 (a `DONE` with 11 origins,
+writing the same completion 11 times and 10 occurrence yields that no round uses) are side effects
+of the cover. Did the cover take over too much from recognizers, which only need to accept or
+reject, and too little from what a parser must deliver?
+
+**Where the recognizer view shows.**
+
+1. *Steps are carried back eagerly, not derivations.* The classic covers (Gray and Harrison; Nijholt)
+   map a whole parse of the transformed grammar to a parse of the original. The engine maps every
+   step at the moment it is made: a step on a shared node is written as a step of every written
+   node it stands for, before the parse knows which alternate it is in. A recognizer never has to
+   say; a parser has to, but only for the derivations that survive.
+2. *Copies instead of sharing.* Inlining copies definitions into their callers, so one written step
+   can be made along several engine paths (duplicates), every copy gets its own prediction and LL(2)
+   sets, probes had to be moved, and `DONE` exists only to imitate the return of a call that
+   inlining removed.
+3. *Merged nodes predict with the union of their origins:* harmless to a recognizer, dead wood to a
+   parser.
+4. *The laws prove completeness, not economy.* `cover_every_parse_step` says the engine's steps,
+   carried back, include every step of every parse tree of G. What a parser also wants, that the
+   live steps carried back are no more than the steps of G's live derivations, was never stated, so
+   nothing optimized for it.
+
+**What a parser needs:** G's derivations, exactly, on G's slots (the Oracle, the AST builder and
+error messages speak G); few dead steps (memory, the Oracle's sweep); annotations that stay where
+they are written; speed, which prediction (LL(1), LL(2)) and lazy CNP now give on G directly.
+
+**The cover, primitive by primitive** (`APUS_NOINLINE`, `APUS_NOABSTRACT`, `APUS_NOLOOP`, TEMP;
+LL(2) on; frozen benchmark, median of 3; yields and duplicates of the main parse; peak RSS):
+
+| Cover | CPU | Descriptors | Clusters | Engine nodes | Yields | Duplicate writes | Peak |
+|---|---|---|---|---|---|---|---|
+| none | 2.26 s | 612,342 | 339,323 | 0 | 1,110,666 | 89,675 (7.5%) | 286 MB |
+| factoring only | 2.17 s | 523,781 | 329,826 | 1,967 | 1,112,652 | 80,838 (6.8%) | 283 MB |
+| loop only | 2.11 s | 473,752 | 300,588 | 12,178 | 1,200,529 | 222,595 (15.6%) | 288 MB |
+| factoring + loop | 2.07 s | 438,284 | 293,947 | 12,687 | 1,230,836 | 244,879 (16.6%) | 291 MB |
+| **factoring + inlining** | **2.05 s** | 429,029 | 258,533 | 6,322 | 1,221,992 | 107,600 (8.1%) | **277 MB** |
+| all three (the port) | 2.09 s | 411,458 | 271,879 | 19,268 | 1,232,447 | 281,239 (18.6%) | 289 MB |
+
+Left recursion as a loop pays only on its own; next to factoring and inlining it adds nothing in time
+(2.05 → 2.09 s), triples the engine nodes, takes most of the duplicates (108k → 281k, the 11-origin
+`DONE` among them) and some memory. Inlining pays only together with factoring (2.17 → 2.05 s): it
+is what lets alternates that begin with different nonterminals share their beginning. Factoring plus
+inlining is the fastest and the leanest configuration; the suite passes with `APUS_NOLOOP=1`.
+
+**What follows.**
+
+- *Drop left recursion as a loop* (`leftRecursion`, `substituteLeft`, `leadsBack`, the `.goOn` and
+  `.leftLoop` items, the loop in `path`, the probes moved for it). The 11-origin `DONE` disappears
+  with it, so the fix of section 9 for it is not needed.
+- *The remaining cover cost* is about 110k extra yields against no cover (1.22M against 1.11M) and
+  some duplicates, from eager mapping and copies. Two ways, to be measured before choosing: carry
+  back after the parse (the engine writes each step once on its own nodes; one pass maps only live
+  steps, taking the origin of a shared step from the branch that went on: the Oracle's dead-wood
+  sweep and the cover map in one), or replace inlining by cheaper calls in the engine (private calls
+  as frames, not objects: the profile puts calls and clusters at 24% of the parser's own time), after
+  which factoring alone may be enough.
+- *Bend:* state the parser's law next to `cover_every_parse_step`: live steps carried back are the
+  steps of G's live derivations.
+
+**Decision (2026-12-12): the cover is removed from ApusApus.** End to end (the full suite: parse,
+Oracle, AST) it bought about 10% (15% on large files), against a much larger engine (`FORK`, `DONE`,
+`yieldOrigins`, `engineAlt`, probe relocation, about 450 lines) and no memory gain. tinyGLL, this
+document and the Bend laws keep it. Without it: 2.25 s, 612,342 descriptors, 339,322 clusters,
+1,110,666 yields, 89,675 duplicate writes, 280 MB peak; the suite passes (two hash seeds).
+
+**Reuse instead of rerun.** 99.3% of the duplicate writes left (89,035) were in clusters registered
+because the fast-mode gate blocked a call that another path had run privately: the call was parsed
+again, in general mode. But a run that stayed private was deterministic (a split, a multi-match or a
+blocked inner call would have registered it) and its prediction does not depend on the caller, so
+its outcome holds for every caller: it ended at one position, or it died. `fastOwner` now maps a call
+to its private run (which knows its path and where it ended), and a blocked call that finds a run
+still private goes on at its end, writing only its own call-slot yield, or fails if it died. Loops
+(several ends) and optional brackets still rerun.
+
+Two smaller sources of duplicates followed the same rule. A completion's yield is written in `leave`,
+once per new pop (two alternates ending alike completed it twice: genuine local ambiguity, 635
+writes); a probe returns at once where a private run of its target already wrote its yields (5).
+
+| Engine | CPU | Descriptors | Clusters | Yields | Duplicate writes |
+|---|---|---|---|---|---|
+| no cover | 2.25 s | 612,342 | 339,322 | 1,110,666 | 89,675 |
+| + reuse instead of rerun | 2.15 s | 517,907 | 281,179 | 1,110,666 | 640 |
+| + completion once per pop, probes over private runs | 2.15 s | 517,902 | 281,174 | 1,110,666 | **0** |
+
+The yields are the same set throughout; the suite passes (two hash seeds). Open: reuse for optional
+brackets and loops, then yields as append-only lists instead of sets (the Oracle keeps a set where it
+needs membership), backed by a Bend law that every step is written once.
+
 ## Appendix A. Tutorial: LazyCNP in tinyGLL
 
 *(Written 2026-12-03, before the port; "section 7" below is section 7 of this document.)*

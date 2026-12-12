@@ -25,11 +25,14 @@ struct BinarySpan: Hashable, Comparable, CustomStringConvertible {
 extension MessageParser {
 
     // Paper: bsrAdd(X ::= α·β, i, k, j) — add BSR element to the yield
-    func addYield(L: GrammarNode, i: CharPosition, k: CharPosition, j: CharPosition) {
+    func addYield(L: GrammarNode, i: CharPosition, k: CharPosition, j: CharPosition, site: StaticString = #function) {
         let triple = BinarySpan(i: i, k: k, j: j)
         if yields[L.number].isEmpty { touchedYieldNodes.append(L.number) }
         if yields[L.number].insert(triple).inserted {
             yieldCount += 1
+            if yieldStats { recordYield(L, site: site, duplicate: false) }
+        } else if yieldStats {
+            recordYield(L, site: site, duplicate: true)
         }
     }
 }
@@ -168,5 +171,46 @@ final class YieldNavigator {
             alt = a.alt
         }
         return positions
+    }
+}
+
+// MARK: - Yield statistics (`APUS_YIELD_STATS=1`)
+//  How many yields does the engine write twice, from where, and on what? Counted per producing
+//  function (`addYield`'s caller), the slot's kind, whether the current path was private (fast)
+//  or registered, and the slot's grammar site.
+
+nonisolated(unsafe) let yieldStats = ProcessInfo.processInfo.environment["APUS_YIELD_STATS"] == "1"
+
+extension MessageParser {
+    func recordYield(_ L: GrammarNode, site: StaticString, duplicate: Bool) {
+        guard currentParseRoot === grammar.root else { return }
+        let path = cC == nil ? "?" : (cC.privateEdge != nil ? "private" : "registered by \(cC.cause)")
+        let key = "\(site) | \(L.kind) | \(path)"
+        yieldAttempts[key, default: (0, 0)].new += duplicate ? 0 : 1
+        if duplicate {
+            yieldAttempts[key, default: (0, 0)].dup += 1
+            duplicateYieldNodes[L.number, default: 0] += 1
+        }
+    }
+
+    func yieldReport(top: Int = 20) -> String {
+        var name = [Int: String]()
+        var seen = Set<Int>()
+        func walk(_ node: GrammarNode?, in owner: String) {
+            guard let node, seen.insert(node.number).inserted else { return }
+            name[node.number] = node.isLHS ? node.name : "\(owner): \(node.kind) \(node.name)"
+            if node.kind != .END { walk(node.seq, in: owner) }
+            if !node.isRHS { walk(node.alt, in: node.isLHS ? node.name : owner) }
+        }
+        for p in grammar.allProductions { walk(p, in: p.name) }
+        let new = yieldAttempts.values.reduce(0) { $0 + $1.new }, dup = yieldAttempts.values.reduce(0) { $0 + $1.dup }
+        var s = "yields: \(new) new, \(dup) duplicates (\(String(format: "%.1f%%", 100.0 * Double(dup) / Double(max(new + dup, 1)))) of attempts)\n"
+        s += "  by producer | slot kind | path (new, duplicates):\n"
+        for (k, v) in yieldAttempts.sorted(by: { ($0.value.dup, $0.value.new) > ($1.value.dup, $1.value.new) }) {
+            s += "    \(k): \(v.new) new, \(v.dup) dup\n"
+        }
+        s += "  duplicates by slot:\n"
+        for (n, c) in duplicateYieldNodes.sorted(by: { $0.value > $1.value }).prefix(top) { s += "    \(c)  \(name[n] ?? "#\(n)")\n" }
+        return s
     }
 }

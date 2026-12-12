@@ -96,6 +96,32 @@ class MessageParser {
     var cL: GrammarNode!                    // current grammar slot
     var cI: CharPosition = 0                // current input position
     var cU: CharPosition = 0                // current cluster index
+    var cC: ParseCluster!                   // current cluster (its start is cU)
+
+    // MARK: - Lazy CNP (LazyCNP.md, section 12)
+    // The highest start of a registered cluster: beyond it no lookup is needed.
+    var watermark: CharPosition = 0
+    // The highest position a call ran fast at, and its value when the current path started: a path
+    // goes fast only beyond it, so no call runs fast on two paths.
+    var frontier: CharPosition = -1
+    var priorFrontier: CharPosition = -1
+    // Per definition (node number): where a fast run of it last returned having read nothing.
+    var emptyAt: [CharPosition] = []
+    var emptyTouched: [Int] = []            // the stamped entries, reset at the next parse
+    // Which path ran a call fast: no call runs fast on two paths (checked only up to the frontier).
+    var fastOwner: [ParsePosition: ParseCluster] = [:]
+    var reusable: ParseCluster?             // set by `mayGoFast`: another path's private run of the call
+    var pathID = 0
+    /// Why descriptors are being made just now, and why the last call could not go fast
+    /// (`APUS_DESCRIPTOR_ORIGINS=1`, Descriptor.swift).
+    var descriptorOrigin = DescriptorOrigin.seed
+    var notFastReason = DescriptorOrigin.blockedByGate
+    var originCounts = [Int](repeating: 0, count: DescriptorOrigin.allCases.count)
+    var registeredByOrigin = [Int](repeating: 0, count: DescriptorOrigin.allCases.count)
+    var originSites = [[Int: Int]](repeating: [:], count: DescriptorOrigin.allCases.count)
+    var returnCause = DescriptorOrigin.seed                 // the cause of the cluster returning now
+    var returnsByCause = [Int](repeating: 0, count: DescriptorOrigin.allCases.count)
+    var gateBlocks = [0, 0, 0, 0]   // registered since, completed privately (one end, more), died privately
 
     // MARK: - LCNP lex API
     /// Per-terminal lex queries the parser issues at every `.T`/`.TI`/`.C` slot
@@ -385,6 +411,8 @@ class MessageParser {
     }
 
     var yieldCount = 0
+    var yieldAttempts: [String: (new: Int, dup: Int)] = [:]   // `APUS_YIELD_STATS`
+    var duplicateYieldNodes: [Int: Int] = [:]
 
     /// Per-parse flat log of every terminal commit. Each `.T`/`.TI`/`.C` arm
     /// in the main parse loop appends to `commits` and indexes the new entry
@@ -741,11 +769,26 @@ class MessageParser {
         furthestMismatchExpectedIDs = []
 
         // Set up root cluster (root may be a structured-token non-terminal for a sub-parse)
-        let rootNode = currentParseRoot!
-        crf[ParsePosition(slot: rootNode, index: origin)] = ParseCluster()
+        let rootCluster = ParseCluster(currentParseRoot, at: origin)
+        crf[rootCluster.key] = rootCluster
+        cC = rootCluster
+        watermark = origin
+        frontier = -1
+        priorFrontier = -1
+        // Sized once per grammar, reset where touched: sub-parses (trivia, structured tokens) run
+        // `runGLL` very often, so an array the size of the grammar per run is too dear.
+        if emptyAt.count < grammar.nodeCount {
+            emptyAt = Array(repeating: -1, count: grammar.nodeCount)
+        } else {
+            for n in emptyTouched { emptyAt[n] = -1 }
+        }
+        emptyTouched.removeAll(keepingCapacity: true)
+        fastOwner.removeAll(keepingCapacity: true)
+        pathID = 0
 
         // Seed initial descriptors (Paper: ntAdd for start symbol)
-        addDescriptorsForAlternates(X: rootNode, k: origin, i: origin)
+        descriptorOrigin = .seed
+        addDescriptorsForAlternates(cluster: rootCluster, i: origin)
 
         // Run GLL algorithm
         nextDescriptor: while getDescriptor() {
@@ -785,34 +828,26 @@ class MessageParser {
                         // position), but lets the parse loop handle variable-
                         // length matches when Phase C/E lexers start returning
                         // multiple ends.
+                        descriptorOrigin = .multiMatch
                         for m in matches {
                             addYield(L: cL, i: cU, k: cI, j: m.triviaEnd)
                             recordCommit(terminalID: cL.nameID, triviaStart: cI, start: m.start, end: m.end, triviaEnd: m.triviaEnd)
-                            addDescriptor(L: cL.seq!, k: cU, i: m.triviaEnd)
+                            addDescriptor(L: cL.seq!, cluster: cC, i: m.triviaEnd)
                         }
                         continue nextDescriptor
                     }
                 case .N:
-                    call(cL.alt!)
-                    continue nextDescriptor
+                    if !enter() { continue nextDescriptor }
                 case .ALT:
                     // ALT nodes are always skipped by e.g. cL = cL.seq!
                     fatalError(#function + ": ALT should not happen in \(String(describing: cL))")
                 case .DO, .POS:
-                    call(cL)
-                    continue nextDescriptor
+                    if !enterBracket(bracket: cL) { continue nextDescriptor }
                 case .OPT, .KLN:
                     // OPT/KLN: also offer skip-past-bracket path (they're nullable).
                     // Use the same viability predicate as return replay so an optional
                     // at the end of a production can skip to END.
-                    if continuationViable(continuation: cL.seq!, at: cI) {
-                        addDescriptor(L: cL.seq!, k: cU, i: cI)
-                        addYield(L: cL, i: cU, k: cI, j: cI)  // empty bracket BSR
-                    } else {
-                        recordSuppressedContinuation(cL.seq!, at: cI)
-                    }
-                    call(cL)
-                    continue nextDescriptor
+                    if !enterOptional(bracket: cL) { continue nextDescriptor }
                 case .END:
                     // the seq link of an END node always points back to a starting bracket node (N, DO, OPT, POS, KLN)
                     let bracket = cL.seq!
@@ -845,13 +880,10 @@ class MessageParser {
                         //
                         // Diagnostics are not lost: `leave` records `recordSuppressedContinuation`
                         // per rejected edge, which is finer-grained than the old whole-completion
-                        // `recordMismatch`.
-                        addYield(L: bracket, i: cU, k: cU, j: cI)
-                        leave(bracket)
-                        continue nextDescriptor
+                        // `recordMismatch`. `leave` writes the completion's yield.
+                        if !leave(X: bracket) { continue nextDescriptor }
                     case .DO, .OPT, .KLN, .POS:
-                        leave(bracket)
-                        continue nextDescriptor
+                        if !leaveBracket(bracket: bracket) { continue nextDescriptor }
                    default:
                         fatalError("\(#function) unexpected bracket kind at END seq link \(bracket.kind)")
                     }
@@ -872,6 +904,10 @@ class MessageParser {
         // Skip the diagnostic prints for sub-parses (structured recogniser runs);
         // they fire at every trivia-skip position and drown out the console.
         guard root === grammar.root else { return }
+        if descriptorOriginStats { print(descriptorOriginReport()) }
+        if yieldStats {
+            print(yieldReport())
+        }
         // `APUS_TRACE_LEX=1` fires INDEPENDENTLY of `parseReports`: when chasing a file-scale
         // failure you want the multi-lex fan without the per-parse summary noise.
         if traceLex && successfullParses == 0 { dumpFailureDiagnostics() }
