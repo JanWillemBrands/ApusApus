@@ -28,7 +28,7 @@ struct ParsePosition: Hashable, CustomStringConvertible {
 
 // Cluster node in the CRF: clusterNode (X, k) of the paper, X a definition (LHS nonterminal) or a
 // bracket, k where it was called. Mutable, identity-based. The parser carries the current one in
-// `cC` (LazyCNP.md, section 12), so a return goes to its caller's cluster without a lookup.
+// `cC` (LazyCNP.md, section 2), so a return goes to its caller's cluster without a lookup.
 //
 // Lazy CNP: a cluster is registered in `crf` only when it can be shared. A call run in place
 // (fast mode) gets a PRIVATE cluster: not in `crf`, its one return edge kept here, no pops. Only
@@ -170,7 +170,7 @@ extension MessageParser {
 
     // A call of `node` (a definition or a bracket) at cI from `slot` in the current cluster.
     //
-    // Fast mode (LazyCNP.md, sections 3 and 12): as in recursive descent, run the one viable
+    // Fast mode (LazyCNP.md, sections 2 and 3): as in recursive descent, run the one viable
     // alternate in place, on a private cluster, with no descriptor. Only when there is no cluster
     // for the call (beyond the watermark none can exist), `node` is not already open at cI on the
     // current path (left recursion needs GLL), and only beyond the prior frontier, where no earlier
@@ -229,17 +229,12 @@ extension MessageParser {
             }
         } else {
             entering = notFastReason
-            if skip {
-                // The GLL path: skipping against entering, by the second token too.
-                (skip, chosen) = secondTokenChoice(skip: slot, viableAlternates(of: bracket, k: j, i: j), at: j)
-            }
         }
         if skip {
             descriptorOrigin = .optionalSkip
             addDescriptor(L: slot.seq!, cluster: cC, i: j)
             addYield(L: slot, i: cU, k: j, j: j)            // empty bracket BSR
         }
-        if let chosen, chosen.isEmpty, skip { return false }   // entering cannot read the next two tokens
         descriptorOrigin = entering
         callGeneral(bracket, from: slot, chosen: chosen)
         return false
@@ -338,7 +333,7 @@ extension MessageParser {
     }
 
     // A call another path ran privately: go on where that run ended, as its return would have, or
-    // end here if it died. Nothing is parsed again (LazyCNP.md, section 10).
+    // end here if it died. Nothing is parsed again (LazyCNP.md, section 6).
     private func reuse(_ run: ParseCluster, from slot: GrammarNode) -> Bool {
         let end = run.privateEnd
         guard end >= 0, goesOn(slot.seq!, at: end) else { return false }
@@ -370,7 +365,7 @@ extension MessageParser {
     // A split: the open calls of the current path, `cluster` and its callers up to the first
     // registered one, are registered. All of them, not only the innermost: once a split below it
     // has returned, a call has more than one path, and its completions must be recorded as pops for
-    // the callers that join it later (LazyCNP.md, the 2026-11-22 bug).
+    // the callers that join it later (LazyCNP.md, section 3).
     func registerPath(from cluster: ParseCluster) {
         var open: ParseCluster? = cluster
         while let c = open, let edge = c.privateEdge {
@@ -457,23 +452,16 @@ extension MessageParser {
         // KLN/POS: leave (per caller) or iterate the body from `cI`, returning to the SAME cluster
         // (`k = cU`, the closure's start): one CRF node per closure, looped, its pop offered each
         // round (GLL Syntax Analysers for EBNF Grammars §4.3). The DerivationBuilder re-tiles the
-        // BODY yields into rounds, so it never reads the closure node's own. Leaving and another
-        // round are chosen by the second token too; each is kept when it fits, all when none does.
-        let rounds = viableAlternates(of: bracket, k: cU, i: cI)
-        let roundsFit = rounds.filter { secondTokenFits($0, at: cI) }
-        let exits = cluster.returns.filter {
-            secondTokenFits($0.slot.ll2Skip, slow: !($0.slot.seq?.firstSlow.isEmpty ?? true), at: cI)
-        }
-        let none = roundsFit.isEmpty && exits.isEmpty
+        // BODY yields into rounds, so it never reads the closure node's own.
         descriptorOrigin = .loopExit
-        for returnEdge in none ? cluster.returns : exits { resume(returnEdge, start: cU, end: cI) }
+        for returnEdge in cluster.returns { resume(returnEdge, start: cU, end: cI) }
         descriptorOrigin = .loopRound
-        for alt in none ? rounds : roundsFit { addDescriptor(L: alt.seq!, cluster: cluster, i: cI) }
+        for alt in viableAlternates(of: bracket, k: cU, i: cI) { addDescriptor(L: alt.seq!, cluster: cluster, i: cI) }
         return false
     }
 }
 
-// MARK: - LL(2) prediction (`Grammar.populateLL2`, LazyCNP.md, section 9)
+// MARK: - LL(2) prediction (`Grammar.populateLL2`, LazyCNP.md, section 2)
 
 extension MessageParser {
     /// The alternates that one token let through and whose strong LL(2) set allows

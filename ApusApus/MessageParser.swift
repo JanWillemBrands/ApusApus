@@ -98,7 +98,7 @@ class MessageParser {
     var cU: CharPosition = 0                // current cluster index
     var cC: ParseCluster!                   // current cluster (its start is cU)
 
-    // MARK: - Lazy CNP (LazyCNP.md, section 12)
+    // MARK: - Lazy CNP (LazyCNP.md, section 2)
     // The highest start of a registered cluster: beyond it no lookup is needed.
     var watermark: CharPosition = 0
     // The highest position a call ran fast at, and its value when the current path started: a path

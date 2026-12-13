@@ -16,7 +16,7 @@ import Foundation
 
 // Paper: descriptor = (L, k, i) — grammar slot, cluster index, input index. The cluster itself is
 // carried instead of k (k is its start): it is the one cluster (owner of L, k), and the parser
-// takes it as `cC` (LazyCNP.md, section 12).
+// takes it as `cC` (LazyCNP.md, section 2).
 struct Descriptor: Hashable {
     let L: GrammarNode          // grammar slot
     let cluster: ParseCluster   // the cluster (X, k) L belongs to

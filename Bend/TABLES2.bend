@@ -4,7 +4,7 @@ import ./SETS.bend as Sets
 import ./TABLES.bend as T
 
 # THE LL(2) TABLES ON THE CORE (not trusted). Two tokens of lookahead, as ApusApus uses them
-# (Grammar.populateLL2, LazyCNP.md, section 9): a production is started only when the next two
+# (Grammar.populateLL2, LazyCNP.md, section 2): a production is started only when the next two
 # tokens can begin it. Besides the LL(1) tables (TABLES.bend) three kinds of fact:
 #   pairs:   x derives a string that begins with tokens a b;
 #   ones:    x derives exactly the one token a;

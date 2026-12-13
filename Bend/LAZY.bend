@@ -16,7 +16,7 @@ import ./SUPPORT.bend as Sup
 # this position: left recursion), the open calls become clusters with one return edge each,
 # and GLL calls the nonterminal as usual: a split.
 #
-# Two rules bound the work (LazyCNP.md, section 4, the bound), as in tinyGLL's LazyCNP.swift:
+# Two rules bound the work (LazyCNP.md, section 3, the bound), as in tinyGLL's LazyCNP.swift:
 # - the frontier: a path goes fast only beyond the positions earlier paths went fast at, so no
 #   call runs fast on two paths;
 # - the empty stamp: a call run in place that returned having read nothing is stamped with its

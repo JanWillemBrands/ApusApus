@@ -570,7 +570,7 @@ extension Grammar {
     }
 }
 
-// MARK: - LL(2) prediction (LazyCNP.md, section 9)
+// MARK: - LL(2) prediction (LazyCNP.md, section 2)
 //
 // Where one token of prediction lets several alternates of a decision through, a second token can
 // rule some out. Strong LL(2), from the FIRST and FOLLOW sets: per alternate, for each first token
@@ -685,7 +685,7 @@ extension Grammar {
                 // The decision's own alternate ends: the first token comes from what follows its
                 // owner, and anything may follow that. (Following the owner's occurrences for the
                 // second token prunes more, but lets lazy CNP's private paths run further ahead and
-                // its fast-mode gate block more: slower on Swift, LazyCNP.md, section 9.)
+                // its fast-mode gate block more: slower on Swift, LazyCNP.md, section 6.)
                 if ends {
                     if let context { r.any = context } else { r.all = true }
                 }
