@@ -184,7 +184,7 @@ nonisolated(unsafe) let yieldStats = ProcessInfo.processInfo.environment["APUS_Y
 extension MessageParser {
     func recordYield(_ L: GrammarNode, site: StaticString, duplicate: Bool) {
         guard currentParseRoot === grammar.root else { return }
-        let path = cC == nil ? "?" : (cC.privateEdge != nil ? "private" : "registered by \(cC.cause)")
+        let path = cC == nil ? "?" : (cC.privateEdge != nil ? "private" : "registered")
         let key = "\(site) | \(L.kind) | \(path)"
         yieldAttempts[key, default: (0, 0)].new += duplicate ? 0 : 1
         if duplicate {

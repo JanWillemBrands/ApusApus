@@ -445,11 +445,6 @@ nonisolated class Parser {
         }
     }
 
-    // The current path goes on in place at (L, cluster, i): true unless another path took it before.
-    func claim(L: GrammarNode, cluster: ParseCluster, i: Int) -> Bool {
-        unique.insert(Descriptor(L: L, cluster: cluster, i: i)).inserted
-    }
-
     // Paper: ntAdd(X, j) — add descriptors for the alternates the next character predicts.
     // A caller that needs something only gets the alternates that can begin with it.
     func addDescriptorsForAlternates(of cluster: ParseCluster, need: Need) {
@@ -631,22 +626,23 @@ nonisolated class Parser {
                     cL = cL.seq!
                 case .FORK:
                     // Where alternates that begin alike part, or a bracket chooses (Factor.swift): on in place
-                    // with the first branch that fits; any other one is a split: a descriptor for it,
-                    // in this cluster.
+                    // when one branch fits; when more fit it is a split: a descriptor for each, in this
+                    // cluster.
                     var next: GrammarNode?
                     var split = false
                     var alt = cL.alt
                     while let a = alt {
                         if viable(a.seq!, at: cI) {
-                            if next == nil { next = a.seq! } else {
-                                if !split { willSplit() }
-                                addDescriptor(L: a.seq!, cluster: cC, i: cI)
+                            if let first = next, !split {
+                                willSplit()
+                                addDescriptor(L: first, cluster: cC, i: cI)
                                 split = true
                             }
+                            if split { addDescriptor(L: a.seq!, cluster: cC, i: cI) } else { next = a.seq! }
                         }
                         alt = a.alt
                     }
-                    guard let next, !split || claim(L: next, cluster: cC, i: cI) else { continue nextDescriptor }
+                    guard let next, !split else { continue nextDescriptor }
                     cL = next
                     if next.kind == .N {    // tested above: enter without testing again
                         guard enter(next, from: cC, at: cI, need: next.need) else { continue nextDescriptor }

@@ -9,6 +9,7 @@ import ./TABLES_EX.bend as TablesEx
 import ./PREDICT_EX.bend as PredictEx
 import ./SUPPORT_EX.bend as SupportEx
 import ./LAZY_EX.bend as LazyEx
+import ./REUSE_EX.bend as ReuseEx
 import ./COVER_EX.bend as CoverEx
 import ./NEED_EX.bend as NeedEx
 import ./STEPCHECK_EX.bend as StepCheckEx

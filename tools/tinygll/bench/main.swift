@@ -3,7 +3,8 @@
 //
 //  Parses a fixed set of grammars on long inputs with one tinyGLL engine and prints, per case,
 //  one tab-separated line: suite, grammar, input length, accepted, descriptors, clusters, return
-//  edges, yields, and the median of five parse times in milliseconds. Inputs are fixed or
+//  edges, pops, yields, the median of five parse times in milliseconds, and the peak memory of
+//  one parse in KB (measured in a fresh process per case: `--memory <case>`). Inputs are fixed or
 //  generated with a fixed seed, so two runs, or two engines, see the same inputs.
 //
 
@@ -108,8 +109,41 @@ let cases: [(suite: String, grammar: String, input: String)] = {
 
 // ======== THE RUN ========
 
-print(["suite", "length", "accepted", "descriptors", "clusters", "edges", "yields", "ms"].joined(separator: "\t"))
-for c in cases {
+/// The process's peak resident size so far, in bytes (macOS reports `ru_maxrss` in bytes).
+func peakResident() -> Int {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    return Int(usage.ru_maxrss)
+}
+
+// `--memory <case>`: parse that one case once, in this fresh process, and print how far the parse
+// raised the peak resident size, in bytes. A peak is per process, so each case gets its own.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--memory", let index = Int(CommandLine.arguments[2]) {
+    let c = cases[index]
+    let p = Engine(syntax: c.grammar, input: c.input)
+    try p.parseGrammar()
+    let before = peakResident()
+    try p.parseInput()
+    print(peakResident() - before)
+    withExtendedLifetime(p) {}
+    exit(0)
+}
+
+/// The peak memory of one parse of case `index`, in KB, measured in a fresh process.
+func peakKB(ofCase index: Int) -> Int {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    process.arguments = ["--memory", "\(index)"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    guard (try? process.run()) != nil else { return -1 }
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    return (Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1024) / 1024
+}
+
+print(["suite", "length", "accepted", "descriptors", "clusters", "edges", "pops", "yields", "ms", "peakKB"].joined(separator: "\t"))
+for (index, c) in cases.enumerated() {
     var ms: [Double] = []
     var last: Engine!
     for _ in 0..<5 {
@@ -121,7 +155,9 @@ for c in cases {
         last = p
     }
     let edges = last.crf.values.reduce(0) { $0 + $1.returns.count }
+    let pops = last.crf.values.reduce(0) { $0 + $1.pops.count }
     let yields = last.yields.reduce(0) { $0 + $1.count }
     print([c.suite, "\(c.input.count)", "\(last.parseAccepted)", "\(last.unique.count)", "\(last.crf.count)",
-           "\(edges)", "\(yields)", String(format: "%.2f", ms.sorted()[2])].joined(separator: "\t"))
+           "\(edges)", "\(pops)", "\(yields)", String(format: "%.2f", ms.sorted()[2]), "\(peakKB(ofCase: index))"]
+        .joined(separator: "\t"))
 }

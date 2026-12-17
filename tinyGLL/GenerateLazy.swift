@@ -91,9 +91,6 @@ nonisolated func generateLazy(from parser: Parser, to directory: URL? = nil) thr
     line("let descriptor = Descriptor(slot: slot, cluster: cluster, index: index)", 2)
     line("if unique.insert(descriptor).inserted { remaining.append(descriptor) }", 2)
     line("}", 1)
-    line("func claim(_ slot: Int, _ cluster: Cluster, _ index: Int) -> Bool {", 1)
-    line("unique.insert(Descriptor(slot: slot, cluster: cluster, index: index)).inserted", 2)
-    line("}", 1)
     line("func addDescriptorsForAlternates(_ cluster: Cluster, _ need: Need) {", 1)
     line("let alternatives = fittingAlternates(cluster.definition, cluster.start, need)", 2)
     line("if let first = alternatives.first { addDescriptor(first, cluster, cluster.start) }", 2)
@@ -306,7 +303,7 @@ private nonisolated func emitLazyParseSwitch(nodes: [GrammarNode], line: (String
             line("var choices = FittingAlternates()", 4)
             for start in starts { line("if viable(\(start.number), cI) { choices.append(\(start.number)) }", 4) }
             line("guard let first = choices.first else { return false }", 4)
-            line("if let remainder = choices.remainder { registerPath(from: cC); for slot in remainder { addDescriptor(slot, cC, cI) }; guard claim(first, cC, cI) else { return false } }", 4)
+            line("if let remainder = choices.remainder { registerPath(from: cC); addDescriptor(first, cC, cI); for slot in remainder { addDescriptor(slot, cC, cI) }; return false }", 4)
             line("cL = first", 4)
             let calls = starts.filter { $0.kind == .N }
             if !calls.isEmpty {

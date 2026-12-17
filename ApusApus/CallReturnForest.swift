@@ -41,7 +41,6 @@ final class ParseCluster {
     var privateEdge: ReturnEdge?        // set while private: the one caller
     var fastPath = 0                    // the path that ran it in fast mode
     var privateEnd: CharPosition = -1   // where its private run completed (not a loop); -1: it did not
-    var cause = DescriptorOrigin.seed   // `APUS_DESCRIPTOR_ORIGINS`: what made it registered
 
     init(_ node: GrammarNode, at start: CharPosition) {
         self.node = node
@@ -138,8 +137,6 @@ extension MessageParser {
         let cluster = ParseCluster(target, at: i)
         crf[key] = cluster
         watermark = max(watermark, i)         // a fast call there must find it
-        descriptorOrigin = .probe
-        cluster.cause = .probe
         addDescriptorsForAlternates(cluster: cluster, i: i)
     }
 
@@ -173,19 +170,21 @@ extension MessageParser {
     // Fast mode (LazyCNP.md, sections 2 and 3): as in recursive descent, run the one viable
     // alternate in place, on a private cluster, with no descriptor. Only when there is no cluster
     // for the call (beyond the watermark none can exist), `node` is not already open at cI on the
-    // current path (left recursion needs GLL), and only beyond the prior frontier, where no earlier
-    // path went fast. A call that already ran fast here on this path and read nothing returns as it
-    // did (the empty stamp). Returns true when the path goes on in place.
+    // current path (left recursion needs GLL), and no other path ran it fast here (the gate). A
+    // call that already ran fast here on this path and read nothing returns as it did (the empty
+    // stamp). Returns true when the path goes on in place.
     private func call(_ node: GrammarNode, from slot: GrammarNode) -> Bool {
         let j = cI
         guard mayGoFast(node, at: j) else {
             if let run = reusable, !node.kind.isClosure { return reuse(run, from: slot) }
-            descriptorOrigin = notFastReason
             callGeneral(node, from: slot, chosen: nil)
             return false
         }
         if emptyAt[node.number] == j {
-            return returnStamped(slot, at: j)
+            // Stamped: it returns at once, at its own position, as its fast run did on this path.
+            guard goesOn(slot.seq!, at: j) else { return false }
+            step(over: slot, to: j)
+            return true
         }
         let alternatives = viableAlternates(of: node, k: j, i: j)
         switch alternatives.count {
@@ -195,68 +194,58 @@ extension MessageParser {
             goPrivate(node, from: slot, into: alternatives[0])
             return true
         default:
-            descriptorOrigin = .splitCall
             callGeneral(node, from: slot, chosen: alternatives)
             return false
         }
     }
 
-    // enterOptional — enter `[ ]` or `{ }` (OPT, KLN): skipping it is one more way on.
+    // enterOptional — enter `[ ]` or `{ }` (OPT, KLN): skipping it is one more way on. A skip is
+    // the bracket returning at once, having read nothing.
     func enterOptional(bracket slot: GrammarNode) -> Bool {
         let j = cI
         let bracket = slot              // the bracket is its own calling slot
         var skip = goesOn(slot.seq!, at: j)
         var chosen: [GrammarNode]? = nil
-        var entering = DescriptorOrigin.splitOptional
         if mayGoFast(bracket, at: j) {
-            var alternatives = viableAlternates(of: bracket, k: j, i: j)
-            if skip, !alternatives.isEmpty {
-                (skip, alternatives) = secondTokenChoice(skip: slot, alternatives, at: j)
-            }
+            let alternatives: [GrammarNode]
+            (skip, alternatives) = waysOn(bracket, k: j, passing: slot, passes: skip)
             switch alternatives.count + (skip ? 1 : 0) {
             case 0:
                 return false
             case 1:
-                if skip {
-                    addYield(L: slot, i: cU, k: j, j: j)    // empty bracket BSR
-                    cL = slot.seq!
-                } else {
-                    goPrivate(bracket, from: slot, into: alternatives[0])
-                }
+                if skip { step(over: slot, to: j) } else { goPrivate(bracket, from: slot, into: alternatives[0]) }
                 return true
             default:
                 chosen = alternatives
             }
-        } else {
-            entering = notFastReason
         }
-        if skip {
-            descriptorOrigin = .optionalSkip
-            addDescriptor(L: slot.seq!, cluster: cC, i: j)
-            addYield(L: slot, i: cU, k: j, j: j)            // empty bracket BSR
-        }
-        descriptorOrigin = entering
+        if skip { returnByDescriptor(ReturnEdge(slot: slot, caller: cC), start: j, end: j) }
         callGeneral(bracket, from: slot, chosen: chosen)
         return false
     }
 
-    // May a call of `node` at j go fast? No cluster there, not open at j on this path, and not run
-    // fast here by another path. A call another path ran fast and that is still private is
-    // `reusable`: its run was deterministic, so where it ended (or that it died) holds for any caller.
-    // When it may not, `notFastReason` says why (for `APUS_DESCRIPTOR_ORIGINS`).
+    // The ways on where `X` may also be passed by `slot` (a bracket skipped, a loop left), which
+    // fits when `passes`: X's alternates that fit at cI, and whether passing still does. Where both
+    // fit, the second token chooses (`secondTokenChoice`).
+    private func waysOn(_ X: GrammarNode, k: CharPosition, passing slot: GrammarNode, passes: Bool) -> (Bool, [GrammarNode]) {
+        let alternatives = viableAlternates(of: X, k: k, i: cI)
+        guard passes, !alternatives.isEmpty else { return (passes, alternatives) }
+        return secondTokenChoice(skip: slot, alternatives, at: cI)
+    }
+
+    // May a call of `node` at j go fast? Not run fast here by another path (the gate), no cluster
+    // there, and not open at j on this path. A call another path ran fast and that is still
+    // private is `reusable`: its run was deterministic, so where it ended (or that it died) holds
+    // for any caller.
     private func mayGoFast(_ node: GrammarNode, at j: CharPosition) -> Bool {
         reusable = nil
-        if j <= frontier, let run = fastOwner[ParsePosition(slot: node, index: j)], run.fastPath != pathID {
-            notFastReason = .blockedByGate
-            if descriptorOriginStats { classifyGateBlock(ParsePosition(slot: node, index: j), run) }
+        let key = ParsePosition(slot: node, index: j)
+        if j <= frontier, let run = fastOwner[key], run.fastPath != pathID {
             if run.privateEdge != nil { reusable = run }            // never registered
             return false
         }
-        if j <= watermark, crf[ParsePosition(slot: node, index: j)] != nil {
-            notFastReason = .clusterExists; return false
-        }
-        if openOnPath(node, at: j) { notFastReason = .recursionInPlace; return false }
-        return true
+        if j <= watermark, crf[key] != nil { return false }
+        return !openOnPath(node, at: j)
     }
 
     // Run `alternative` of `node` in place, on a private cluster whose one caller is the current one.
@@ -280,15 +269,12 @@ extension MessageParser {
         let clusterKey = ParsePosition(slot: node, index: j)
         if let existingCluster = crf[clusterKey] {
             if existingCluster.returns.insert(returnEdge).inserted {
-                descriptorOrigin = .returnJoin
-                returnCause = existingCluster.cause
                 for pop in existingCluster.pops {
                     resume(returnEdge, start: j, end: pop)
                 }
             }
         } else {
             let newCluster = ParseCluster(node, at: j)
-            newCluster.cause = descriptorOrigin
             crf[clusterKey] = newCluster
             watermark = max(watermark, j)
             newCluster.returns.insert(returnEdge)
@@ -300,12 +286,33 @@ extension MessageParser {
         }
     }
 
+    // `slot`, in the current cluster, read from cI up to `end`, in place: its yield, and on after it.
+    func step(over slot: GrammarNode, to end: CharPosition) {
+        addYield(L: slot, i: cU, k: cI, j: end)
+        cI = end
+        cL = slot.seq!
+    }
+
     // One return: the call on `edge`, made at `start`, has read up to `end`. Go on after the call,
     // if what follows can start there.
     private func resume(_ edge: ReturnEdge, start: CharPosition, end: CharPosition) {
         guard goesOn(edge.slot.seq!, at: end) else { return }
+        returnByDescriptor(edge, start: start, end: end)
+    }
+
+    // A return through GLL, its gate already passed: the call's yield, and a descriptor after it.
+    private func returnByDescriptor(_ edge: ReturnEdge, start: CharPosition, end: CharPosition) {
         addYield(L: edge.slot, i: edge.index, k: start, j: end)
         addDescriptor(L: edge.slot.seq!, cluster: edge.caller, i: end)
+    }
+
+    // A return from the current (private) cluster to `edge`'s caller, in place, at cI, its gate
+    // already passed.
+    private func returnInPlace(_ edge: ReturnEdge) {
+        addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
+        cC = edge.caller
+        cU = cC.start
+        cL = edge.slot.seq!
     }
 
     // The gate of every return, skip and exit: can `continuation` start at j? If not, the
@@ -318,6 +325,7 @@ extension MessageParser {
     }
 
     // A private cluster returns to its one caller in place, through the same gate as `resume`.
+    // One that read nothing is stamped.
     private func returnPrivately(_ edge: ReturnEdge) -> Bool {
         cC.privateEnd = cI
         guard goesOn(edge.slot.seq!, at: cI) else { return false }
@@ -325,10 +333,7 @@ extension MessageParser {
             emptyAt[cC.node.number] = cI
             emptyTouched.append(cC.node.number)
         }
-        addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
-        cC = edge.caller
-        cU = cC.start
-        cL = edge.slot.seq!
+        returnInPlace(edge)
         return true
     }
 
@@ -337,17 +342,7 @@ extension MessageParser {
     private func reuse(_ run: ParseCluster, from slot: GrammarNode) -> Bool {
         let end = run.privateEnd
         guard end >= 0, goesOn(slot.seq!, at: end) else { return false }
-        addYield(L: slot, i: cU, k: cI, j: end)
-        cI = end
-        cL = slot.seq!
-        return true
-    }
-
-    // A stamped call returns at once, at its own position, as its fast run did on this path.
-    private func returnStamped(_ slot: GrammarNode, at j: CharPosition) -> Bool {
-        guard goesOn(slot.seq!, at: j) else { return false }
-        addYield(L: slot, i: cU, k: j, j: j)
-        cL = slot.seq!
+        step(over: slot, to: end)
         return true
     }
 
@@ -369,8 +364,6 @@ extension MessageParser {
     func registerPath(from cluster: ParseCluster) {
         var open: ParseCluster? = cluster
         while let c = open, let edge = c.privateEdge {
-            if descriptorOriginStats { registeredByOrigin[descriptorOrigin.rawValue] += 1 }
-            c.cause = descriptorOrigin
             open = edge.caller
             c.privateEdge = nil
             let earlier = crf.updateValue(c, forKey: c.key)
@@ -393,8 +386,6 @@ extension MessageParser {
         }
         if cluster.pops.insert(cI).inserted {
             addYield(L: X, i: cU, k: cU, j: cI)
-            descriptorOrigin = .returnPop
-            returnCause = cluster.cause
             for returnEdge in cluster.returns {
                 resume(returnEdge, start: cU, end: cI)
             }
@@ -413,49 +404,27 @@ extension MessageParser {
             // caller, so harmless; right if it is registered later), and a round that ends where an
             // earlier one did goes no further, as in GLL.
             guard cluster.pops.insert(cI).inserted else { return false }
-            var exit = goesOn(edge.slot.seq!, at: cI)
-            var rounds = viableAlternates(of: bracket, k: cU, i: cI)
-            if exit, !rounds.isEmpty {
-                (exit, rounds) = secondTokenChoice(skip: edge.slot, rounds, at: cI)
-            }
+            let (exit, rounds) = waysOn(bracket, k: cU, passing: edge.slot, passes: goesOn(edge.slot.seq!, at: cI))
             switch rounds.count + (exit ? 1 : 0) {
             case 0:
                 return false
             case 1:
-                if exit {
-                    addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
-                    cC = edge.caller
-                    cU = cC.start
-                    cL = edge.slot.seq!
-                } else {
-                    cL = rounds[0].seq!
-                }
+                if exit { returnInPlace(edge) } else { cL = rounds[0].seq! }
                 return true
             default:
-                descriptorOrigin = .loopSplit
                 registerPath(from: cluster)
-                if exit {
-                    addYield(L: edge.slot, i: edge.index, k: cU, j: cI)
-                    addDescriptor(L: edge.slot.seq!, cluster: edge.caller, i: cI)
-                }
+                if exit { returnByDescriptor(edge, start: cU, end: cI) }
                 for alt in rounds { addDescriptor(L: alt.seq!, cluster: cluster, i: cI) }
                 return false
             }
         }
         guard cluster.pops.insert(cI).inserted else { return false }
-        returnCause = cluster.cause
-        guard bracket.kind.isClosure else {
-            descriptorOrigin = .returnPop
-            for returnEdge in cluster.returns { resume(returnEdge, start: cU, end: cI) }
-            return false
-        }
-        // KLN/POS: leave (per caller) or iterate the body from `cI`, returning to the SAME cluster
-        // (`k = cU`, the closure's start): one CRF node per closure, looped, its pop offered each
-        // round (GLL Syntax Analysers for EBNF Grammars §4.3). The DerivationBuilder re-tiles the
-        // BODY yields into rounds, so it never reads the closure node's own.
-        descriptorOrigin = .loopExit
         for returnEdge in cluster.returns { resume(returnEdge, start: cU, end: cI) }
-        descriptorOrigin = .loopRound
+        guard bracket.kind.isClosure else { return false }
+        // KLN/POS: besides leaving (per caller), iterate the body from `cI`, returning to the SAME
+        // cluster (`k = cU`, the closure's start): one CRF node per closure, looped, its pop offered
+        // each round (GLL Syntax Analysers for EBNF Grammars §4.3). The DerivationBuilder re-tiles
+        // the BODY yields into rounds, so it never reads the closure node's own.
         for alt in viableAlternates(of: bracket, k: cU, i: cI) { addDescriptor(L: alt.seq!, cluster: cluster, i: cI) }
         return false
     }

@@ -2,25 +2,18 @@ import Foundation
 import Testing
 @testable import tinyGLL
 
-/// The small language of tools/tinygll's benchmark in BNF, with + and * left-recursive.
-private let smallLanguageBNF = """
-S = T S | ε .
-T = f o E c T | f o E c T l T | w o E c T | b S d | i k T | E s | i e E s .
-E = E p F | F .
-F = F m P | P .
-P = n | i | i o c | i o E A c | o E c .
-A = a E A | ε .
-"""
+/// These fixtures are also consumed by tools/compare-bend-cnp.sh. Keeping them as files makes
+/// the Swift and Bend CLI comparisons use exactly the same grammar text.
+private let smallLanguageBNF = loadFixture("small-language-bnf.grammar")
+private let smallLanguageEBNF = loadFixture("small-language-ebnf.grammar")
 
-/// The same language with EBNF brackets, as in tools/tinygll's benchmark: the factored copy's
-/// FORK graphs and needs, which the BNF version does not exercise.
-private let smallLanguageEBNF = """
-S = { T } .
-T = f o E c T [ l T ] | w o E c T | b { T } d | i k T | E s | i e E s .
-E = F { p F } .
-F = P { m P } .
-P = n | i | i o [ E { a E } ] c | o E c .
-"""
+private func loadFixture(_ name: String) -> String {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .appendingPathComponent("Fixtures")
+        .appendingPathComponent(name)
+    return try! String(contentsOf: url, encoding: .utf8)
+}
 
 private let programs = [(1_000, UInt64(1)), (10_000, UInt64(2)), (10_000, UInt64(3))]
     .map { makeProgram(minimumLength: $0.0, seed: $0.1) }

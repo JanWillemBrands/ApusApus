@@ -47,14 +47,6 @@ extension MessageParser {
         if unique.insert(d).inserted {
             remaining.append(d)
             descriptorCount += 1
-            if descriptorOriginStats {
-                switch descriptorOrigin {
-                case .returnPop, .returnJoin, .loopExit, .loopRound: returnsByCause[returnCause.rawValue] += 1
-                default: break
-                }
-                originCounts[descriptorOrigin.rawValue] += 1
-                originSites[descriptorOrigin.rawValue][cluster.node.number, default: 0] += 1
-            }
         } else {
             duplicateDescriptorCount += 1
         }
@@ -70,76 +62,9 @@ extension MessageParser {
             cC = d.cluster
             cU = d.cluster.start
             cI = d.i
-            priorFrontier = frontier     // a new path goes fast only beyond earlier paths
-            pathID += 1
+            pathID += 1                  // a new path: the gate tells its fast runs from others'
             return true
         }
-    }
-}
-
-// MARK: - Descriptor origins (`APUS_DESCRIPTOR_ORIGINS=1`)
-//  Why was each descriptor made? Every place that makes descriptors sets `descriptorOrigin` first;
-//  `addDescriptor` counts new descriptors by origin and by the definition or bracket of their
-//  cluster. A call that could not go fast says why (`mayGoFast`). Clusters registered by a split
-//  are counted by the origin that forced them.
-
-nonisolated(unsafe) let descriptorOriginStats =
-    ProcessInfo.processInfo.environment["APUS_DESCRIPTOR_ORIGINS"] == "1"
-
-enum DescriptorOrigin: Int, CaseIterable {
-    case seed               // the start symbol
-    case probe              // a parse predicate's or `@left`/`@right`'s question
-    case splitCall          // a call where more than one alternate fits, after LL(2)
-    case splitOptional      // entering `[ ]`/`{ }` where more than one way fits
-    case optionalSkip       // skipping `[ ]`/`{ }` on a GLL path
-    case blockedByGate      // a call that could not go fast: another path ran it fast here
-    case clusterExists      // a call that could not go fast: its cluster was registered already
-    case recursionInPlace   // a call that could not go fast: open at the same position (left recursion)
-    case returnPop          // a registered call completed: each waiting caller goes on
-    case returnJoin         // a caller joined a registered call: it goes on at each earlier completion
-    case loopSplit          // a private loop's end: another round and leaving both fit
-    case loopExit           // a registered loop's end: a caller leaves
-    case loopRound          // a registered loop's end: another round
-    case multiMatch         // a terminal that lexes with more than one end
-}
-
-extension MessageParser {
-    /// A call blocked by the gate: what became of the other path's private run of it?
-    func classifyGateBlock(_ key: ParsePosition, _ run: ParseCluster) {
-        if crf[key] != nil { gateBlocks[0] += 1 }
-        else if run.privateEnd >= 0 { gateBlocks[1] += 1 }
-        else if !run.pops.isEmpty { gateBlocks[2] += 1 }
-        else { gateBlocks[3] += 1 }
-    }
-
-    func descriptorOriginReport(top: Int = 6) -> String {
-        func pct(_ a: Int, _ b: Int) -> String { b == 0 ? "-" : String(format: "%.1f%%", 100.0 * Double(a) / Double(b)) }
-        var nameOf = [Int: String]()
-        var seen = Set<Int>()
-        func walk(_ node: GrammarNode?, in owner: String) {
-            guard let node, seen.insert(node.number).inserted else { return }
-            let name = node.isLHS ? node.name : node.kind.isBracket ? "\(node.kind)#\(node.number) in \(owner)" : owner
-            nameOf[node.number] = name
-            if node.kind != .END { walk(node.seq, in: owner) }
-            if !node.isRHS { walk(node.alt, in: node.isLHS ? node.name : owner) }
-        }
-        for p in grammar.allProductions { walk(p, in: p.name) }
-        let total = originCounts.reduce(0, +)
-        var s = "descriptor origins: \(total) descriptors, \(registeredByOrigin.reduce(0, +)) clusters registered by a split\n"
-        s += "  returns (pop, join, loop exit and round) by what registered their cluster: "
-        s += DescriptorOrigin.allCases.filter { returnsByCause[$0.rawValue] > 0 }
-            .sorted { returnsByCause[$0.rawValue] > returnsByCause[$1.rawValue] }
-            .map { "\($0) \(returnsByCause[$0.rawValue])" }.joined(separator: ", ") + "\n"
-        s += "  gate blocks: registered since \(gateBlocks[0]), completed privately with one end \(gateBlocks[1]), with more \(gateBlocks[2]), died privately \(gateBlocks[3])\n"
-        for o in DescriptorOrigin.allCases.sorted(by: { originCounts[$0.rawValue] > originCounts[$1.rawValue] }) where originCounts[o.rawValue] > 0 || registeredByOrigin[o.rawValue] > 0 {
-            s += "  \(o): \(originCounts[o.rawValue]) (\(pct(originCounts[o.rawValue], total)))"
-            if registeredByOrigin[o.rawValue] > 0 { s += ", registered \(registeredByOrigin[o.rawValue]) clusters" }
-            s += "\n"
-            for (n, c) in originSites[o.rawValue].sorted(by: { $0.value > $1.value }).prefix(top) {
-                s += "      \(c)  \(nameOf[n] ?? "#\(n)")\n"
-            }
-        }
-        return s
     }
 }
 

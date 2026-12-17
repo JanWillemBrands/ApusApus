@@ -10,15 +10,28 @@ below). Swift Apus is tested against it (`TESTING.md` § 8d).
 ## How to check
 
 ```
-bend PROOF.bend             # ALL PROOFS CHECK when every law in LAWS.bend holds
-bend PROOF.bend --verdict   # the same, with the Lean-proven kernel
+./gates.sh --verdict        # every gate below, with the Lean-proven kernel
+bend PROOF.bend             # the shared gate: ALL PROOFS CHECK when every law in LAWS.bend holds
+(cd cnp && bend PROOF.bend) # the laws of one parser variant (cnp/, lazy/)
 bend EXAMPLES.bend          # the examples
 bend swift/split.bend       # one Swift Apus case against the exact set
 ```
 
+There is one gate per parser variant, so the laws behind a parser can be read and checked on
+their own. `LAWS.bend` here holds what every parser shares: the exact set and the parsers that
+hand it out for the comparisons, the oracles, facts about LL(1) grammars, the checks that hold
+however a set of steps was computed, and the covers. Each variant's directory has its own
+`LAWS.bend` and `PROOF.bend`; its proof files stay here, imported with `../`:
+
+| Gate | Parser variant | Engine |
+|---|---|---|
+| `.` | what every parser shares | the exact parser and the oracles (`EXACT.bend`, `ORACLE.bend`, `EXTENT.bend`) |
+| `cnp/` | CNP, with and without prediction (tinyGLL's CNP) | `GLL.bend` |
+| `lazy/` | lazy CNP with the frontier and the empty stamp (tinyGLL's lazy CNP) | `LAZY.bend` |
+
 `LAWS.bend` states the claims and nothing else; `PROOF.bend` proves each one (`def
-Laws.<name>`) and imports every proof file, so the gate checks them all. Checked on its own,
-`LAWS.bend` reports its claims as open.
+Laws.<name>`) and imports the proof files it needs, so the gate checks them all. Checked on its
+own, `LAWS.bend` reports its claims as open.
 
 ## What to read
 
@@ -48,8 +61,11 @@ A `+` before a name or type only tells Bend that the value may be used more than
 
 | File | What it is |
 |---|---|
-| `LAWS.bend` | The claims: the exact set, the phases, the answer laws, LL(1) and prediction |
-| `PROOF.bend` | The gate: each claim's proof, and every proof file |
+| `LAWS.bend` | The claims every parser shares: the exact set, the phases, their answer laws, LL(1) grammars, the checks, the covers |
+| `PROOF.bend` | The shared gate: each claim's proof, and the proof files it needs |
+| `cnp/LAWS.bend`, `cnp/PROOF.bend` | The claims about CNP (`GLL.bend`) and their gate |
+| `lazy/LAWS.bend`, `lazy/PROOF.bend` | The claims about lazy CNP with the frontier (`LAZY.bend`) and their gate |
+| `gates.sh` | Runs every gate |
 | `SYNTAX.bend` | The grammar as written: productions, items, brackets, the marks, and Swift's steps (slots in the grammar as written) |
 | `CORE.bend` | L0: productions over terminals and nonterminals, trees of leaves and nodes, `reads`, steps, the exact set |
 | `EBNF.bend` | L1: what an EBNF grammar means, as its translation to the core (towards Swift, and towards LL(1)), and the map from core steps to Swift's slots |
@@ -116,6 +132,8 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `VIEW.bend` | A GLL state is a view of its steps: descriptors, clusters, return edges and pops read off a set of steps (clusters grown, not trusted), and the step check `checkedSteps` / `checkWith`: the view passes the closedness check |
 | `PROOF_VIEW.bend` | A set of steps that passes the step check, however computed, misses no step of any parse tree: `steps_every_parse_step` (PROOF_GLL's walk on the view) |
 | `LAZY.bend` | The lazy parser (LazyCNP.md): GLL with prediction, each descriptor run in place while the grammar is deterministic (tokens without descriptors, single-production calls without cluster or return edge), the open calls turned into clusters at a split; tinyGLL's frontier (a path goes fast only beyond where earlier paths did) and the empty stamp (a call that read nothing returns as stamped when called there again); `lazySteps` hands out the finished run's steps, with no step check and no fallback |
+| `REUSE.bend` | Lazy CNP with the gate and reuse, as ApusApus runs it: every call run in place leaves a stamp (where it returned, or that it died), and a later call there on any path goes on as the stamp says, without tinyGLL's frontier; a path returning in place into a registered caller claims its descriptor (not trusted; laws to come in `apus/`) |
+| `REUSE_EX.bend` | The reusing parser on examples: the predicting engine's steps, each once, passing the step check, supported; its work against CNP and lazy CNP with the frontier |
 | `PROOF_LAZY.bend` | The lazy parser misses nothing when it answers (`lazy_every_parse_step`, from `lazy_complete` with closed tables), always answers with enough fuel (`lazy_parser_answers`, from `lazy_finishes` and `tables_closed`), and saves work when its state is supported (`lazy_saves_work`, PROOF_SUPPORT's proof with the lazy parser's run) |
 | `LAZY_LOG.bend` | The lazy engine with a ghost log (every item visited with the calls open above it, every stamp) and the eight checks P1–P8 on the log (LazyCNP.md, section 5) |
 | `PROOF_LAZY_WALK.bend` | A finished run whose log passes the eight checks, with the start a cluster, holds every step of every admitted parse tree: `lazy_walk_complete` |
@@ -145,6 +163,7 @@ A `+` before a name or type only tells Bend that the value may be used more than
 | `PROOF_STATE.bend` | Every rule keeps the goal "in a closed plain state" |
 | `PROOF_TREE.bend` | Every rule of the predicting engine keeps the goal "on a parse tree of an LL(1) grammar": the node of a step, cursors, seeds by table conflicts, resumes by `compare` |
 | `PROOF_SUPPORT.bend` | Every fact of a supported state holds the goal (one induction): `predict_saves_work`, and `ll1_no_dead_wood` (the LL(1) parser's set is exact) |
+| `PROOF_SUPPORTED.bend` | The engine's run is supported: each iteration adds facts at most two rounds of the support rules deeper than the descriptor it takes, and the measure drops at every iteration, so with fuel 1 + twice the size of the descriptor universe a finished run lies within the reached facts (`final_supported`), `Sup.supportedState` answers (`supported_answers`) and the LL(1) parser answers on an LL(1) grammar (`ll1_parser_answers`) |
 | `EXAMPLES.bend` | Every example file above, checked at once |
 | `COMPARE.bend` | Swift Apus against the core: a grammar as written, its marks, an input and Swift's steps (exported by `ApusApusTests/BendExport.swift`), next to the core's exact, chosen or selected set mapped to Swift's slots; the dead wood of the oracles' sets is dropped first. It tries small fuels first and doubles them, up to the fuel with which each set is proven to come, so it always answers |
 
@@ -319,21 +338,23 @@ parsers and the oracles. On its own, such a law also holds for an algorithm that
 answers. The answer laws close that gap: with fuel 1 + twice the size of the descriptor
 universe, the checked, pruned, exact and predicting parsers and the oracles always hand out
 their sets (`checked_always_answers`, `exact_parser_answers`, `predicted_parser_answers`,
-`oracle_answers`, `chosen_answers`, `extent_answers`). Fuel is only a bound: every loop stops
-when it is done.
+`oracle_answers`, `chosen_answers`, `extent_answers`), the engine's run is always supported
+(`supported_answers`), and the LL(1) parser answers on an LL(1) grammar (`ll1_parser_answers`).
+Fuel is only a bound: every loop stops when it is done.
 
 **No fallbacks, and answers proven from the algorithm.** No algorithm hands out another
 algorithm's answer when its own fails, and every answer law is proven from the algorithm's own
 run (the engine's invariant, `engine_closed`), never from a check passing. A meaning law alone
 is not evidence that an algorithm is right: it holds just as well for an algorithm whose check
 always fails. So an algorithm whose answer law is open says so: its laws are marked
-CONDITIONAL in `LAWS.bend`, with the runtime check they rest on. Open now (2026-12-05):
+CONDITIONAL in `LAWS.bend`, with the runtime check they rest on. Open now (2026-12-15):
 
 | Law | Rests on | Missing answer law |
 |---|---|---|
-| `predict_saves_work` | `Sup.supportedState` | the predicting run is always supported |
 | `lazy_saves_work` | `Lz.supportedState` | the lazy run is always supported |
-| `ll1_no_dead_wood` | `ll1Steps`' support check | `ll1Steps` always answers on an LL(1) grammar |
+
+`predict_saves_work` and `ll1_no_dead_wood` were CONDITIONAL until 2026-12-15; their answer laws
+are `supported_answers` and `ll1_parser_answers` (`PROOF_SUPPORTED.bend`).
 
 The lazy parser fell back on the predicting parser until 2026-12-04, so `lazy_answers` was
 proven without lazy CNP being right; the fallback and that law were removed. Since 2026-12-05

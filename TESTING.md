@@ -584,7 +584,7 @@ means the time limit; such a case was not compared, and fails.
 Reading a failure: "missing" (Swift lacks a step of a tree the Bend oracle keeps) is a real
 Swift bug; so is "dead wood" (Swift keeps steps that lie on no kept tree) after the Oracle.
 Failure details are in the result bundle (`xcrun xcresulttool get test-results tests --path <bundle>`), not on stdout.
-After changing anything under `Bend/`, first run `bend Bend/PROOF.bend --verdict`
+After changing anything under `Bend/`, first run `Bend/gates.sh --verdict` (every gate)
 and `bend Bend/EXAMPLES.bend`; the comparison only means something against a proven twin.
 
 To inspect one case by hand, `APUS_EXPORT_BEND=<directory>` runs the `Bend export` suite, which
